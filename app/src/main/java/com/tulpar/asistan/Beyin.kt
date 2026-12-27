@@ -5,13 +5,23 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 data class Saglayici(val ad: String, val anahtar: String, val adres: String, val model: String)
 
-/** Sırayla yapay zekâları dener; kotası biten ya da hata veren atlanır. */
+data class Kaynak(val baslik: String, val adres: String)
+
+/** Cevap ve ekranda altında gösterilecek dayanağı. Kaynaklar yalnızca gerçek aramadan gelir. */
+data class Yanit(val metin: String, val dayanak: String, val kaynaklar: List<Kaynak> = emptyList())
+
+/** Yapay zekâları yarıştırır; kotası biten ya da hata veren atlanır. */
 class Beyin(private val ayar: SharedPreferences) {
 
     companion object {
@@ -23,6 +33,8 @@ class Beyin(private val ayar: SharedPreferences) {
                 "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-flash-latest"),
             Saglayici("Groq", "groq",
                 "https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b"),
+            Saglayici("Gemini Lite", "gemini",
+                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-flash-lite-latest"),
             Saglayici("OpenRouter", "openrouter",
                 "https://openrouter.ai/api/v1/chat/completions", "openrouter/free"),
             Saglayici("NVIDIA", "nvidia",
@@ -30,32 +42,86 @@ class Beyin(private val ayar: SharedPreferences) {
             Saglayici("SambaNova", "sambanova",
                 "https://api.sambanova.ai/v1/chat/completions", "gpt-oss-120b")
         )
+
+        /** Son konuşmalar: "peki ya o?" gibi devam soruları için. Yalnızca bellekte, 3 dakika. */
+        private val gecmis = ArrayList<Pair<String, String>>()
+        private var gecmisZamani = 0L
+
+        @Synchronized
+        private fun gecmisAl(): List<Pair<String, String>> {
+            if (System.currentTimeMillis() - gecmisZamani > 3 * 60 * 1000) gecmis.clear()
+            return ArrayList(gecmis)
+        }
+
+        @Synchronized
+        private fun hatirla(soru: String, cevap: String) {
+            gecmis.add(soru to cevap.take(600))
+            while (gecmis.size > 4) gecmis.removeAt(0)
+            gecmisZamani = System.currentTimeMillis()
+        }
+
+        /** Güncel bilgi ya da açıkça araştırma isteyen sorular. */
+        private val ARASTIR = Regex(
+            "(?<!\\p{L})(araştır|internetten|kaynak|güncel|son dakika|haber|bugün|dün|bu hafta|bu yıl|şu an|" +
+            "şimdi|kaç tl|kaç lira|fiyat|dolar|euro|altın|borsa|hava durumu|maç|skor|kim kazandı|seçim|" +
+            "cumhurbaşkanı|başbakan|bakanı|en son|202[5-9])")
     }
 
-    private val kural = "Adın Yaver. Türkçe, kısa ve net cevap ver; cevabın sesli okunacak. " +
+    private fun kural() = "Adın Yaver. Türkçe, kısa ve net cevap ver; cevabın sesli okunacak, " +
+        "tablo, liste işareti ve bağlantı yazma. Bugün " +
+        SimpleDateFormat("d MMMM yyyy EEEE, HH:mm", Locale("tr", "TR")).format(Date()) + ". " +
+        "Kullanıcının sorusu eksik ya da belirsizse tek bir kısa soru sor. " +
         "Uydurma. Konu hakkında güvenilir bilgin yoksa yalnızca BILMIYORUM yaz."
 
     /**
-     * Önce en geniş kotalı ikisi yarışır, ilk geçerli cevap kazanır; olmazsa diğerleri yarışır.
-     * Bilmeyen susar. Hiçbirine ulaşılamazsa null döner.
+     * Güncel konularda önce internette arar. Diğerlerinde yapay zekâlar yarışır,
+     * bilen çıkmazsa yine internette arar. Hiçbirine ulaşılamazsa null döner.
      */
-    fun sor(soru: String): String? {
+    fun sor(soru: String): Yanit? {
+        val gecmisim = gecmisAl()
+        val guncel = ARASTIR.containsMatchIn(soru.lowercase(Locale("tr", "TR")))
+        var yanit: Yanit? = if (guncel) arastir(soru, gecmisim) else null
+        if (yanit == null) {
+            val sonuc = yaristir(soru, gecmisim)
+            yanit = sonuc
+            if (sonuc?.metin == BILGI_YOK && !guncel) yanit = arastir(soru, gecmisim) ?: sonuc
+            if (guncel && sonuc != null && sonuc.metin != BILGI_YOK) {
+                yanit = sonuc.copy(dayanak = sonuc.dayanak + " — internette arama yapılamadı, bilgi eski olabilir")
+            }
+        }
+        if (yanit != null && yanit.metin != BILGI_YOK) hatirla(soru, yanit.metin)
+        return yanit
+    }
+
+    private fun yaristir(soru: String, gecmisim: List<Pair<String, String>>): Yanit? {
         var bilmeyenVar = false
         val havuz = Executors.newCachedThreadPool()
         try {
+            // Ansiklopedi aramasını yapay zekâlarla birlikte başlat; hem bilgi hem gerçek bağlantı verir.
+            val wikiIsi = havuz.submit(Callable { vikipedi(soru) })
+            val wiki = try { wikiIsi.get(2500, TimeUnit.MILLISECONDS) } catch (e: Exception) { null }
+            val ek = if (wiki == null) "" else
+                "\n\nAşağıdaki ansiklopedi özeti ilgisiz olabilir. Cevabında gerçekten kullandıysan " +
+                "cevabın sonuna [V] yaz.\n${wiki.first.baslik}: ${wiki.second}"
             for (dalga in listOf(SAGLAYICILAR.take(2), SAGLAYICILAR.drop(2))) {
-                val yaris = ExecutorCompletionService<String>(havuz)
+                val yaris = ExecutorCompletionService<Pair<String, String>>(havuz)
                 var sayi = 0
                 for (s in dalga) {
                     val key = ayar.getString(s.anahtar, "") ?: ""
-                    if (key.isBlank() || (bekleyenler[s.ad] ?: 0L) > System.currentTimeMillis()) continue
-                    yaris.submit(Callable { istek(s, key, soru) })
+                    if (key.isBlank() || beklemede(s.ad)) continue
+                    yaris.submit(Callable { s.ad to istek(s, key, mesajlar(kural() + ek, gecmisim, soru)) })
                     sayi++
                 }
                 repeat(sayi) {
                     try {
-                        val cevap = yaris.take().get()
-                        if (!bilmiyor(cevap)) return cevap
+                        val (ad, ham) = yaris.take().get()
+                        if (!bilmiyor(ham)) {
+                            val kullandi = wiki != null && ham.contains("[V]")
+                            return Yanit(ham.replace("[V]", "").trim(),
+                                if (kullandi) "$ad, Vikipedi özetinden yararlandı"
+                                else "Kaynak yok: $ad kendi bilgisiyle cevapladı",
+                                if (kullandi) listOf(wiki!!.first) else emptyList())
+                        }
                         bilmeyenVar = true
                     } catch (e: Exception) {
                         // Bu yarışmacı düştü; diğerini bekle.
@@ -63,9 +129,122 @@ class Beyin(private val ayar: SharedPreferences) {
                 }
             }
         } finally {
-            havuz.shutdown()
+            havuz.shutdownNow()
         }
-        return if (bilmeyenVar) BILGI_YOK else null
+        return if (bilmeyenVar) Yanit(BILGI_YOK, "") else null
+    }
+
+    /** Groq'un sunucu tarafındaki internet araması. */
+    private fun arastir(soru: String, gecmisim: List<Pair<String, String>>): Yanit? {
+        val key = ayar.getString("groq", "") ?: ""
+        if (key.isBlank() || beklemede("arama")) return null
+        return try {
+            val mesaj = aramaIstegi(key, mesajlar(kural(), gecmisim, soru))
+            val metin = mesaj.optString("content")
+                .replace(Regex("【[^】]*】"), "").trim()
+            if (metin.isBlank() || bilmiyor(metin)) return null
+            val bulunan = kaynaklar(mesaj.opt("executed_tools"))
+            Yanit(metin,
+                if (bulunan.isEmpty()) "İnternette arandı (Groq); bağlantı listesi gelmedi"
+                else "İnternette bakılan sayfalar (Groq araması)",
+                bulunan.take(3))
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun aramaIstegi(key: String, mesajlar: JSONArray): JSONObject {
+        val govde = JSONObject()
+            .put("model", "openai/gpt-oss-120b")
+            .put("messages", mesajlar)
+            .put("reasoning_effort", "low")
+            .put("tool_choice", "required")
+            .put("tools", JSONArray().put(JSONObject().put("type", "browser_search")))
+        return gonder("arama", "https://api.groq.com/openai/v1/chat/completions", key, govde, 25000)
+    }
+
+    /** Aracın döndürdüğü kayıtlardaki gerçek adresleri toplar; modelin yazdığı metne bakmaz. */
+    private fun kaynaklar(arac: Any?): List<Kaynak> {
+        val liste = LinkedHashMap<String, Kaynak>()
+        fun ekle(adres: String, baslik: String) {
+            if (!adres.startsWith("http") || liste.containsKey(adres)) return
+            liste[adres] = Kaynak(baslik.ifBlank { Uri(adres) }, adres)
+        }
+        fun gez(o: Any?) {
+            when (o) {
+                is JSONArray -> for (i in 0 until o.length()) gez(o.opt(i))
+                is JSONObject -> {
+                    ekle(o.optString("url"), o.optString("title"))
+                    for (k in o.keys()) gez(o.opt(k))
+                }
+                is String -> Regex("https?://[^\\s\"'<>)\\]】]+").findAll(o).forEach { ekle(it.value, "") }
+            }
+        }
+        gez(arac)
+        return liste.values.toList()
+    }
+
+    private fun Uri(adres: String) = try { URL(adres).host.removePrefix("www.") } catch (e: Exception) { adres }
+
+    /** Anahtarsız Türkçe Vikipedi araması: ilk sonucun başlığı, adresi ve özeti. */
+    private fun vikipedi(soru: String): Pair<Kaynak, String>? {
+        val c = URL("https://tr.wikipedia.org/w/api.php?action=query&format=json&generator=search" +
+            "&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&exchars=900&gsrsearch=" +
+            URLEncoder.encode(soru, "UTF-8")).openConnection() as HttpURLConnection
+        return try {
+            c.connectTimeout = 2000
+            c.readTimeout = 2000
+            c.setRequestProperty("User-Agent", "Yaver/1.5 (kisisel asistan)")
+            val sayfalar = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+                .getJSONObject("query").getJSONObject("pages")
+            val sayfa = sayfalar.getJSONObject(sayfalar.keys().next())
+            val baslik = sayfa.getString("title")
+            Kaynak("Vikipedi: $baslik",
+                "https://tr.wikipedia.org/wiki/" + URLEncoder.encode(baslik.replace(' ', '_'), "UTF-8")) to
+                sayfa.optString("extract")
+        } catch (e: Exception) {
+            null
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** Ayarlardaki deneme düğmesi: hangi anahtar gerçekten çalışıyor? */
+    fun sina(): String {
+        val satirlar = mutableListOf<String>()
+        fun dene(ad: String, key: String, is_: () -> Unit) {
+            if (key.isBlank()) {
+                satirlar.add("— $ad: anahtar girilmemiş")
+                return
+            }
+            satirlar.add(try {
+                is_()
+                "✓ $ad: çalışıyor"
+            } catch (e: Exception) {
+                "✗ $ad: ${aciklama(e.message)}"
+            })
+        }
+        for (s in SAGLAYICILAR) {
+            val key = ayar.getString(s.anahtar, "") ?: ""
+            dene(s.ad, key) { istek(s, key, mesajlar("Kısa cevap ver.", emptyList(), "Merhaba")) }
+        }
+        val groq = ayar.getString("groq", "") ?: ""
+        dene("İnternette arama", groq) {
+            val m = aramaIstegi(groq, mesajlar(kural(), emptyList(), "Bugün öne çıkan bir haber nedir?"))
+            if (kaynaklar(m.opt("executed_tools")).isEmpty()) throw RuntimeException("LINKSIZ")
+        }
+        bekleyenler.clear()
+        return satirlar.joinToString("\n")
+    }
+
+    private fun aciklama(hata: String?) = when {
+        hata == null -> "bilinmeyen hata"
+        hata == "LINKSIZ" -> "cevap geldi ama bağlantı gelmedi"
+        hata.endsWith("401") || hata.endsWith("403") -> "anahtar reddedildi"
+        hata.endsWith("402") -> "ücret istiyor"
+        hata.endsWith("429") -> "kota dolu"
+        hata.endsWith("404") || hata.endsWith("400") -> "model ya da istek kabul edilmedi ($hata)"
+        else -> hata.take(60)
     }
 
     private fun bilmiyor(cevap: String): Boolean {
@@ -73,32 +252,41 @@ class Beyin(private val ayar: SharedPreferences) {
         return c.length < 30 && c.contains("bilmiyorum")
     }
 
-    fun anahtarVar() = SAGLAYICILAR.any { !ayar.getString(it.anahtar, "").isNullOrBlank() }
+    private fun beklemede(ad: String) = (bekleyenler[ad] ?: 0L) > System.currentTimeMillis()
 
-    private fun istek(s: Saglayici, key: String, soru: String): String {
+    private fun mesajlar(kural: String, gecmisim: List<Pair<String, String>>, soru: String): JSONArray {
         fun mesaj(rol: String, t: String) = JSONObject().put("role", rol).put("content", t)
-        val govde = JSONObject()
-            .put("model", s.model)
-            .put("messages", JSONArray().put(mesaj("system", kural)).put(mesaj("user", soru)))
+        val dizi = JSONArray().put(mesaj("system", kural))
+        for ((s, c) in gecmisim) dizi.put(mesaj("user", s)).put(mesaj("assistant", c))
+        return dizi.put(mesaj("user", soru))
+    }
+
+    private fun istek(s: Saglayici, key: String, mesajlar: JSONArray): String {
+        val govde = JSONObject().put("model", s.model).put("messages", mesajlar)
         // Kısa düşünme: sesli cevapta hız önemli.
         if (s.ad == "Gemini" || s.ad == "Groq") govde.put("reasoning_effort", "low")
-        val c = URL(s.adres).openConnection() as HttpURLConnection
+        val cevap = gonder(s.ad, s.adres, key, govde, 12000)
+        if (cevap.isNull("content")) throw RuntimeException("Boş cevap")
+        return cevap.getString("content").ifBlank { throw RuntimeException("Boş cevap") }
+    }
+
+    private fun gonder(ad: String, adres: String, key: String, govde: JSONObject, sure: Int): JSONObject {
+        val c = URL(adres).openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
             c.connectTimeout = 5000
-            c.readTimeout = 12000
+            c.readTimeout = sure
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
             c.setRequestProperty("Authorization", "Bearer $key")
             c.outputStream.use { it.write(govde.toString().toByteArray()) }
-            if (c.responseCode in listOf(401, 402, 403, 429)) {
-                bekleyenler[s.ad] = System.currentTimeMillis() + 10 * 60 * 1000
-            }
-            if (c.responseCode !in 200..299) throw RuntimeException("Hata kodu ${c.responseCode}")
-            val cevap = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+            val kod = c.responseCode
+            // Dakikalık sınır kısa sürede açılır; reddedilen anahtar daha uzun bekler.
+            val bekle = when (kod) { 429 -> 1L; 401, 402, 403 -> 10L; else -> 0L }
+            if (bekle > 0) bekleyenler[ad] = System.currentTimeMillis() + bekle * 60 * 1000
+            if (kod !in 200..299) throw RuntimeException("Hata kodu $kod")
+            return JSONObject(c.inputStream.bufferedReader().use { it.readText() })
                 .getJSONArray("choices").getJSONObject(0).getJSONObject("message")
-            if (cevap.isNull("content")) throw RuntimeException("Boş cevap")
-            return cevap.getString("content").ifBlank { throw RuntimeException("Boş cevap") }
         } finally {
             c.disconnect()
         }
