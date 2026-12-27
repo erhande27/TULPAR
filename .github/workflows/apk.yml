@@ -1,5 +1,10 @@
 name: APK
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+  # İmza anahtarının önbellekten silinmemesi için düzenli derleme.
+  schedule:
+    - cron: "0 3 */5 * *"
 jobs:
   apk:
     runs-on: ubuntu-latest

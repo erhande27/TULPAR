@@ -12,6 +12,9 @@ data class Saglayici(val ad: String, val anahtar: String, val adres: String, val
 class Beyin(private val ayar: SharedPreferences) {
 
     companion object {
+        const val BILGI_YOK = "Bu konuda bilgim yok."
+        /** Kotası biten ya da anahtarı reddedilen sağlayıcı bir süre kenarda bekler. */
+        private val bekleyenler = java.util.concurrent.ConcurrentHashMap<String, Long>()
         val SAGLAYICILAR = listOf(
             Saglayici("Gemini", "gemini",
                 "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-flash-latest"),
@@ -27,20 +30,31 @@ class Beyin(private val ayar: SharedPreferences) {
     }
 
     private val kural = "Adın Tulpar. Türkçe, kısa ve net cevap ver; cevabın sesli okunacak. " +
-        "Emin olmadığın ya da bilmediğin konuda uydurma, 'bilmiyorum' de."
+        "Uydurma. Konu hakkında güvenilir bilgin yoksa yalnızca BILMIYORUM yaz."
 
-    /** Hiçbirine ulaşılamazsa null döner. */
+    /**
+     * Güçlüden başlayarak sorar. Bilmeyen susar, sıra diğerine geçer.
+     * Hiçbirine ulaşılamazsa null döner.
+     */
     fun sor(soru: String): String? {
+        var bilmeyenVar = false
         for (s in SAGLAYICILAR) {
             val key = ayar.getString(s.anahtar, "") ?: ""
-            if (key.isBlank()) continue
+            if (key.isBlank() || (bekleyenler[s.ad] ?: 0L) > System.currentTimeMillis()) continue
             try {
-                return istek(s, key, soru)
+                val cevap = istek(s, key, soru)
+                if (!bilmiyor(cevap)) return cevap
+                bilmeyenVar = true
             } catch (e: Exception) {
                 // Sıradakine geç.
             }
         }
-        return null
+        return if (bilmeyenVar) BILGI_YOK else null
+    }
+
+    private fun bilmiyor(cevap: String): Boolean {
+        val c = cevap.replace('İ', 'i').replace('I', 'i').lowercase()
+        return c.length < 40 && c.contains("bilmiyorum")
     }
 
     fun anahtarVar() = SAGLAYICILAR.any { !ayar.getString(it.anahtar, "").isNullOrBlank() }
@@ -59,6 +73,9 @@ class Beyin(private val ayar: SharedPreferences) {
             c.setRequestProperty("Content-Type", "application/json")
             c.setRequestProperty("Authorization", "Bearer $key")
             c.outputStream.use { it.write(govde.toString().toByteArray()) }
+            if (c.responseCode in listOf(401, 402, 403, 429)) {
+                bekleyenler[s.ad] = System.currentTimeMillis() + 10 * 60 * 1000
+            }
             if (c.responseCode !in 200..299) throw RuntimeException("Hata kodu ${c.responseCode}")
             val cevap = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
                 .getJSONArray("choices").getJSONObject(0).getJSONObject("message")

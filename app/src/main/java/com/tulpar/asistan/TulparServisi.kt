@@ -240,7 +240,8 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         guncelle("Düşünüyorum...")
         val beyin = Beyin(getSharedPreferences("tulpar", MODE_PRIVATE))
         thread {
-            val cevap = beyin.sor(soz) ?: rehber ?: if (beyin.anahtarVar())
+            val yanit = beyin.sor(soz)
+            val cevap = yanit.takeUnless { it == Beyin.BILGI_YOK } ?: rehber ?: yanit ?: if (beyin.anahtarVar())
                 "Şu an hiçbir yapay zekâya ulaşamadım." else "Önce en az bir API anahtarı girmelisin."
             ana.post { if (!kapandi) soyle(cevap) }
         }
@@ -294,6 +295,9 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     private fun soyle(metin: String, kimlik: String = "bitti") {
         val temiz = metin.replace("*", "").take(TextToSpeech.getMaxSpeechInputLength())
         guncelle(if (goster()) temiz else "Cevap veriyorum...")
+        val ses = getSharedPreferences("tulpar", MODE_PRIVATE).getString("ses", "")
+        tts.voices?.firstOrNull { it.name == ses }?.let { tts.voice = it }
+        tts.setPitch(0.8f)
         if (tts.speak(temiz, TextToSpeech.QUEUE_FLUSH, null, kimlik) != TextToSpeech.SUCCESS) bekle()
     }
 
