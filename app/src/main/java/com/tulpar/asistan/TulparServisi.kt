@@ -241,16 +241,17 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
             return
         }
         val rehber = Rehber.bul(s)
-        if (!internetVar()) {
-            soyle(rehber ?: "İnternet yok ve bu konuda telefonda kayıtlı bilgim yok.")
-            return
-        }
+        val cevrimici = internetVar()
         guncelle("Düşünüyorum...")
         val beyin = Beyin(getSharedPreferences("tulpar", MODE_PRIVATE))
         thread {
-            val yanit = beyin.sor(soz)
-            val cevap = yanit.takeUnless { it == Beyin.BILGI_YOK } ?: rehber ?: yanit ?: if (beyin.anahtarVar())
-                "Şu an hiçbir yapay zekâya ulaşamadım." else "Önce en az bir API anahtarı girmelisin."
+            val yanit = if (cevrimici) beyin.sor(soz) else null
+            // Bulut "bilmiyorum" derse küçük modele sorulmaz; uydurma ihtimali daha yüksek.
+            val cevap = yanit.takeUnless { it == Beyin.BILGI_YOK }
+                ?: rehber
+                ?: yanit
+                ?: Yerel.sor(applicationContext, soz)?.let { "Telefondaki küçük modele göre: $it" }
+                ?: "Şu an yapay zekâya ulaşamıyorum ve bu konuda telefonda kayıtlı bilgim yok."
             ana.post { if (!kapandi) soyle(cevap) }
         }
     }

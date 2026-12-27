@@ -5,6 +5,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
 
 data class Saglayici(val ad: String, val anahtar: String, val adres: String, val model: String)
 
@@ -33,21 +36,34 @@ class Beyin(private val ayar: SharedPreferences) {
         "Uydurma. Konu hakkında güvenilir bilgin yoksa yalnızca BILMIYORUM yaz."
 
     /**
-     * Güçlüden başlayarak sorar. Bilmeyen susar, sıra diğerine geçer.
-     * Hiçbirine ulaşılamazsa null döner.
+     * Önce en geniş kotalı ikisi yarışır, ilk geçerli cevap kazanır; olmazsa diğerleri yarışır.
+     * Bilmeyen susar. Hiçbirine ulaşılamazsa null döner.
      */
     fun sor(soru: String): String? {
         var bilmeyenVar = false
-        for (s in SAGLAYICILAR) {
-            val key = ayar.getString(s.anahtar, "") ?: ""
-            if (key.isBlank() || (bekleyenler[s.ad] ?: 0L) > System.currentTimeMillis()) continue
-            try {
-                val cevap = istek(s, key, soru)
-                if (!bilmiyor(cevap)) return cevap
-                bilmeyenVar = true
-            } catch (e: Exception) {
-                // Sıradakine geç.
+        val havuz = Executors.newCachedThreadPool()
+        try {
+            for (dalga in listOf(SAGLAYICILAR.take(2), SAGLAYICILAR.drop(2))) {
+                val yaris = ExecutorCompletionService<String>(havuz)
+                var sayi = 0
+                for (s in dalga) {
+                    val key = ayar.getString(s.anahtar, "") ?: ""
+                    if (key.isBlank() || (bekleyenler[s.ad] ?: 0L) > System.currentTimeMillis()) continue
+                    yaris.submit(Callable { istek(s, key, soru) })
+                    sayi++
+                }
+                repeat(sayi) {
+                    try {
+                        val cevap = yaris.take().get()
+                        if (!bilmiyor(cevap)) return cevap
+                        bilmeyenVar = true
+                    } catch (e: Exception) {
+                        // Bu yarışmacı düştü; diğerini bekle.
+                    }
+                }
             }
+        } finally {
+            havuz.shutdown()
         }
         return if (bilmeyenVar) BILGI_YOK else null
     }

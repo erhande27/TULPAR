@@ -23,7 +23,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
+import java.io.File
 import java.util.Locale
+import kotlin.concurrent.thread
 
 /** Ana ekran; API anahtarları ve ses seçimi "Ayarlar" altında gizlidir. */
 class MainActivity : Activity() {
@@ -109,6 +112,15 @@ class MainActivity : Activity() {
             }
         })
 
+        ayarlar.addView(dugme("Telefon içi yapay zekâ: dosyayı indir") {
+            startActivity(Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://huggingface.co/litert-community/Qwen3-0.6B/tree/main")))
+        })
+        ayarlar.addView(dugme("İndirilen .litertlm dosyasını seç") {
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 2)
+        })
+
         val ayarDugmesi = dugme("⚙  Ayarlar") {
             ayarlar.visibility = if (ayarlar.visibility == View.GONE) View.VISIBLE else View.GONE
         }
@@ -189,6 +201,30 @@ class MainActivity : Activity() {
             return
         }
         startForegroundService(Intent(this, TulparServisi::class.java))
+    }
+
+    override fun onActivityResult(kod: Int, sonuc: Int, veri: Intent?) {
+        val adres = veri?.data ?: return
+        if (kod != 2 || sonuc != RESULT_OK) return
+        Toast.makeText(this, "Model kopyalanıyor, bekle...", Toast.LENGTH_LONG).show()
+        val uygulama = applicationContext
+        thread {
+            val gecici = File(uygulama.filesDir, "yerel.tmp")
+            val oldu = try {
+                uygulama.contentResolver.openInputStream(adres)!!.use { g ->
+                    gecici.outputStream().use { g.copyTo(it) }
+                }
+                Yerel.sifirla()
+                gecici.renameTo(Yerel.dosya(uygulama))
+            } catch (e: Exception) {
+                gecici.delete()
+                false
+            }
+            runOnUiThread {
+                Toast.makeText(uygulama, if (oldu) "Telefon içi model hazır." else "Dosya alınamadı.",
+                    Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     override fun onRequestPermissionsResult(kod: Int, izinler: Array<out String>, sonuclar: IntArray) {
