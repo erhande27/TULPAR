@@ -96,6 +96,12 @@ class MainActivity : Activity() {
         })
         ayarlar.addView(dugme("Sesi değiştir ve dinle") { sesDegistir() })
         ayarlar.addView(Switch(this).apply {
+            text = "Doğal erkek ses (Gemini, günlük kotalı)"
+            setTextColor(yazi)
+            isChecked = ayar.getBoolean("dogal", true)
+            setOnCheckedChangeListener { _, acik -> ayar.edit().putBoolean("dogal", acik).apply() }
+        })
+        ayarlar.addView(Switch(this).apply {
             text = "Duyduklarımı göster (deneme için)"
             setTextColor(yazi)
             isChecked = ayar.getBoolean("goster", false)

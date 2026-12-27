@@ -53,8 +53,8 @@ class Beyin(private val ayar: SharedPreferences) {
     }
 
     private fun bilmiyor(cevap: String): Boolean {
-        val c = cevap.replace('İ', 'i').replace('I', 'i').lowercase()
-        return c.length < 40 && c.contains("bilmiyorum")
+        val c = cevap.replace('İ', 'i').replace('I', 'i').lowercase().filter { it.isLetter() }
+        return c.length < 30 && c.contains("bilmiyorum")
     }
 
     fun anahtarVar() = SAGLAYICILAR.any { !ayar.getString(it.anahtar, "").isNullOrBlank() }
@@ -64,11 +64,13 @@ class Beyin(private val ayar: SharedPreferences) {
         val govde = JSONObject()
             .put("model", s.model)
             .put("messages", JSONArray().put(mesaj("system", kural)).put(mesaj("user", soru)))
+        // Kısa düşünme: sesli cevapta hız önemli.
+        if (s.ad == "Gemini" || s.ad == "Groq") govde.put("reasoning_effort", "low")
         val c = URL(s.adres).openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
-            c.connectTimeout = 8000
-            c.readTimeout = 25000
+            c.connectTimeout = 5000
+            c.readTimeout = 12000
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
             c.setRequestProperty("Authorization", "Bearer $key")

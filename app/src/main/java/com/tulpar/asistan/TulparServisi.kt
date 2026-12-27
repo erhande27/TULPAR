@@ -45,6 +45,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
 
     private val ana = Handler(Looper.getMainLooper())
     private lateinit var tts: TextToSpeech
+    private lateinit var ses: Ses
     private var model: Model? = null
     private var tanici: Recognizer? = null
     private var uyandirma: SpeechService? = null
@@ -73,6 +74,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
             uyandirmayiKapat()
             komut?.destroy()
             komut = null
+            ses.dur()
             soyle("Efendim?", "sor")
         }
         return START_NOT_STICKY
@@ -80,6 +82,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
 
     private fun hazirla() {
         yukleniyor = true
+        ses = Ses(this)
         kilit = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tulpar:dinle").also { it.acquire() }
         tts = TextToSpeech(this) { durum ->
@@ -218,9 +221,13 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
 
     private fun islet(soz: String) {
         val s = soz.lowercase(Locale("tr", "TR"))
+        Hesap.coz(Sayilar.cevir(s))?.let {
+            soyle(it, hizli = true)
+            return
+        }
         if (alarmKomutu(soz)) return
         if (s.contains("saat kaç")) {
-            soyle("Saat " + SimpleDateFormat("HH:mm", Locale("tr", "TR")).format(Date()))
+            soyle("Saat " + SimpleDateFormat("HH:mm", Locale("tr", "TR")).format(Date()), hizli = true)
             return
         }
         if (s.contains("tarih") || s.contains("günlerden")) {
@@ -230,7 +237,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         if (s.contains("pil") && (s.contains("kaç") || s.contains("durum") || s.contains("yüzde"))) {
             val yuzde = getSystemService(BatteryManager::class.java)
                 .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-            soyle("Pil yüzde $yuzde.")
+            soyle("Pil yüzde $yuzde.", hizli = true)
             return
         }
         val rehber = Rehber.bul(s)
@@ -293,13 +300,28 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         return true
     }
 
-    private fun soyle(metin: String, kimlik: String = "bitti") {
-        val temiz = metin.replace("*", "").take(TextToSpeech.getMaxSpeechInputLength())
+    private fun soyle(metin: String, kimlik: String = "bitti", hizli: Boolean = false) {
+        val temiz = Metin.temizle(metin).take(TextToSpeech.getMaxSpeechInputLength())
         guncelle(if (goster()) temiz else "Cevap veriyorum...")
-        val ses = getSharedPreferences("tulpar", MODE_PRIVATE).getString("ses", "")
-        tts.voices?.firstOrNull { it.name == ses }?.let { tts.voice = it }
+        val dogal = getSharedPreferences("tulpar", MODE_PRIVATE).getBoolean("dogal", true)
+        if (!dogal || hizli || !internetVar()) {
+            telefonSesi(temiz, kimlik)
+            return
+        }
+        thread {
+            val oldu = ses.soyle(temiz)
+            ana.post {
+                if (kapandi) return@post
+                if (!oldu) telefonSesi(temiz, kimlik) else if (kimlik == "sor") komutDinle() else bekle()
+            }
+        }
+    }
+
+    private fun telefonSesi(metin: String, kimlik: String) {
+        val secili = getSharedPreferences("tulpar", MODE_PRIVATE).getString("ses", "")
+        tts.voices?.firstOrNull { it.name == secili }?.let { tts.voice = it }
         tts.setPitch(0.8f)
-        if (tts.speak(temiz, TextToSpeech.QUEUE_FLUSH, null, kimlik) != TextToSpeech.SUCCESS) bekle()
+        if (tts.speak(metin, TextToSpeech.QUEUE_FLUSH, null, kimlik) != TextToSpeech.SUCCESS) bekle()
     }
 
     override fun onError(error: Int) {
@@ -342,6 +364,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         uyandirmayiKapat()
         komut?.destroy()
         if (::tts.isInitialized) tts.shutdown()
+        if (::ses.isInitialized) ses.dur()
         model?.close()
         kilit?.let { if (it.isHeld) it.release() }
         super.onDestroy()
