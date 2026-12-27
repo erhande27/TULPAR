@@ -18,6 +18,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -27,13 +28,13 @@ import java.util.Locale
 /** Ana ekran; API anahtarları ve ses seçimi "Ayarlar" altında gizlidir. */
 class MainActivity : Activity() {
 
-    private val arka = Color.parseColor("#0B1120")
-    private val kart = Color.parseColor("#172033")
-    private val altin = Color.parseColor("#F5B942")
-    private val yazi = Color.parseColor("#E8EDF5")
-    private val soluk = Color.parseColor("#8A96AD")
+    private val arka = Color.parseColor("#05030F")
+    private val kart = Color.parseColor("#66221548")
+    private val altin = Color.parseColor("#C4B5FD")
+    private val yazi = Color.parseColor("#EDE9FE")
+    private val soluk = Color.parseColor("#9C93C4")
 
-    private lateinit var halka: TextView
+    private lateinit var halka: Kure
     private lateinit var durumYazisi: TextView
     private lateinit var canli: TextView
     private var tts: TextToSpeech? = null
@@ -43,8 +44,7 @@ class MainActivity : Activity() {
         override fun run() {
             val acik = TulparServisi.durum != "Kapalı"
             durumYazisi.text = TulparServisi.durum
-            halka.background = daire(if (acik) altin else kart)
-            halka.setTextColor(if (acik) arka else altin)
+            halka.acik = acik
             canli.text = if (TulparServisi.duyulan.isBlank()) "" else "Duyduğum: ${TulparServisi.duyulan}"
             zaman.postDelayed(this, 500)
         }
@@ -56,10 +56,8 @@ class MainActivity : Activity() {
         window.statusBarColor = arka
         window.navigationBarColor = arka
 
-        halka = TextView(this).apply {
-            text = "TULPAR"
-            textSize = 30f
-            gravity = Gravity.CENTER
+        halka = Kure(this).apply {
+            contentDescription = "Tulpar küresi"
             setOnClickListener {
                 if (TulparServisi.durum == "Kapalı") baslat()
                 else startService(Intent(this@MainActivity, TulparServisi::class.java).setAction("DINLE"))
@@ -68,7 +66,7 @@ class MainActivity : Activity() {
         durumYazisi = metin(18f, yazi)
         canli = metin(15f, altin)
         val ipucu = metin(14f, soluk).apply {
-            text = "Daireye dokun: aç ya da hemen dinlet. Sesle: \"Tulpar\""
+            text = "Küreye dokun: aç ya da hemen dinlet. Sesle: \"Tulpar\""
         }
         val durdur = dugme("Dinlemeyi durdur") {
             stopService(Intent(this, TulparServisi::class.java))
@@ -120,16 +118,19 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(24), dp(56), dp(24), dp(32))
         }
-        kutu.addView(halka, LinearLayout.LayoutParams(dp(200), dp(200)))
+        kutu.addView(halka, LinearLayout.LayoutParams(dp(280), dp(280)))
         listOf(durumYazisi, canli, ipucu, durdur, ayarDugmesi, ayarlar).forEach {
             val yer = LinearLayout.LayoutParams(-1, -2)
             yer.topMargin = dp(16)
             kutu.addView(it, yer)
         }
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(arka)
+        val kaydir = ScrollView(this).apply {
             isFillViewport = true
             addView(kutu)
+        }
+        setContentView(FrameLayout(this).apply {
+            addView(Gokyuzu(this@MainActivity))
+            addView(kaydir)
         })
 
         tts = TextToSpeech(this) { }
@@ -143,12 +144,6 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER
     }
 
-    private fun daire(renk: Int) = GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        setColor(renk)
-        setStroke(dp(4), altin)
-    }
-
     private fun dugme(ad: String, tikla: () -> Unit) = Button(this).apply {
         text = ad
         isAllCaps = false
@@ -156,7 +151,8 @@ class MainActivity : Activity() {
         setTextColor(yazi)
         background = GradientDrawable().apply {
             setColor(kart)
-            cornerRadius = dp(16).toFloat()
+            cornerRadius = dp(28).toFloat()
+            setStroke(dp(1), Color.parseColor("#667C5CFF"))
         }
         setOnClickListener { tikla() }
     }
