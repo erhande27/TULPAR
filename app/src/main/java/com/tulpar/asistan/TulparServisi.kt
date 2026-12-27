@@ -1,0 +1,256 @@
+package com.tulpar.asistan
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.AlarmClock
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.SpeechService
+import org.vosk.android.StorageService
+import java.util.Locale
+import kotlin.concurrent.thread
+import android.speech.RecognitionListener as KomutDinleyici
+import org.vosk.android.RecognitionListener as UyandirmaDinleyici
+
+/** Arka planda "Tulpar" kelimesini bekler, duyunca komutu alır. */
+class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
+
+    private val ana = Handler(Looper.getMainLooper())
+    private lateinit var tts: TextToSpeech
+    private var model: Model? = null
+    private var tanici: Recognizer? = null
+    private var uyandirma: SpeechService? = null
+    private var komut: SpeechRecognizer? = null
+    private var kilit: PowerManager.WakeLock? = null
+    private var kapandi = false
+    private var yukleniyor = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "DUR") {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val bildirim = bildirim("Hazırlanıyor...")
+        if (Build.VERSION.SDK_INT >= 30) {
+            startForeground(1, bildirim, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } else {
+            startForeground(1, bildirim)
+        }
+        if (model == null && !yukleniyor) hazirla()
+        return START_NOT_STICKY
+    }
+
+    private fun hazirla() {
+        yukleniyor = true
+        kilit = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tulpar:dinle").also { it.acquire() }
+        tts = TextToSpeech(this) { durum ->
+            if (durum != TextToSpeech.SUCCESS) {
+                guncelle("Sesli okuma motoru açılamadı.")
+                return@TextToSpeech
+            }
+            tts.language = Locale("tr", "TR")
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) {
+                    ana.post { if (id == "sor") komutDinle() else bekle() }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(id: String?) {
+                    ana.post { bekle() }
+                }
+            })
+            StorageService.unpack(this, "model-tr", "model", { m ->
+                if (!kapandi) {
+                    model = m
+                    bekle()
+                }
+            }, { e -> guncelle("Model yüklenemedi: ${e.message}") })
+        }
+    }
+
+    /** İnternetsiz uyandırma dinlemesi. */
+    private fun bekle() {
+        val m = model ?: return
+        if (kapandi || uyandirma != null) return
+        komut?.destroy()
+        komut = null
+        try {
+            val r = Recognizer(m, 16000f)
+            tanici = r
+            uyandirma = SpeechService(r, 16000f).also { it.startListening(this) }
+            guncelle("\"Tulpar\" demeni bekliyorum")
+        } catch (e: Exception) {
+            guncelle("Mikrofon açılamadı: ${e.message}")
+        }
+    }
+
+    private fun uyandirmayiKapat() {
+        uyandirma?.stop()
+        uyandirma?.shutdown()
+        uyandirma = null
+        tanici?.close()
+        tanici = null
+    }
+
+    private fun kontrol(json: String?, anahtar: String) {
+        if (json == null || uyandirma == null) return
+        val soz = JSONObject(json).optString(anahtar)
+        if (soz.isBlank()) return
+        if (Regex("tulpar|tul par|tolpar|tulpa").containsMatchIn(soz)) {
+            uyandirmayiKapat()
+            soyle("Efendim?", "sor")
+        } else if (anahtar == "text") {
+            // Uyandırma kelimesi yanlış duyuluyorsa buradan görülür.
+            guncelle("Duyduğum: $soz")
+        }
+    }
+
+    override fun onPartialResult(hypothesis: String?) = kontrol(hypothesis, "partial")
+    override fun onResult(hypothesis: String?) = kontrol(hypothesis, "text")
+    override fun onFinalResult(hypothesis: String?) {}
+    override fun onTimeout() {}
+    override fun onError(exception: Exception?) {
+        uyandirmayiKapat()
+        guncelle("Dinleme hatası: ${exception?.message}")
+    }
+
+    private fun komutDinle() {
+        if (kapandi) return
+        komut?.destroy()
+        komut = SpeechRecognizer.createSpeechRecognizer(this).also {
+            it.setRecognitionListener(this)
+            it.startListening(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+            )
+        }
+        guncelle("Dinliyorum...")
+    }
+
+    override fun onResults(sonuc: Bundle) {
+        val soz = sonuc.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+        if (soz == null) {
+            bekle()
+            return
+        }
+        if (alarmKomutu(soz)) return
+        guncelle("Düşünüyorum: $soz")
+        val ayar = getSharedPreferences("tulpar", MODE_PRIVATE)
+        val beyin = Beyin(ayar.getString("gemini", "")!!, ayar.getString("groq", "")!!)
+        thread {
+            val cevap = beyin.sor(soz)
+            ana.post { if (!kapandi) soyle(cevap) }
+        }
+    }
+
+    /** İnternetsiz çalışan komutlar: "5 dakika sonra ... hatırlat", "saat 7:30 alarm kur". */
+    private fun alarmKomutu(soz: String): Boolean {
+        val s = soz.lowercase(Locale("tr", "TR"))
+        if (!s.contains("alarm") && !s.contains("hatırlat") && !s.contains("zamanlayıcı")) return false
+
+        val sure = Regex("(\\d+)\\s*(dakika|saat) sonra").find(s)
+        val saat = Regex("saat (\\d{1,2})(?:[:.](\\d{2}))?").find(s)
+        val niyet: Intent
+        val onay: String
+        if (sure != null) {
+            val sayi = sure.groupValues[1].toIntOrNull() ?: 0
+            val saniye = sayi.toLong() * if (sure.groupValues[2] == "saat") 3600 else 60
+            if (saniye !in 1..86400) {
+                soyle("Bu süre için zamanlayıcı kuramıyorum.")
+                return true
+            }
+            niyet = Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, saniye.toInt())
+            onay = "${sure.value} için zamanlayıcı kuruyorum."
+        } else if (saat != null) {
+            val h = saat.groupValues[1].toInt()
+            val d = saat.groupValues[2].ifEmpty { "0" }.toInt()
+            if (h > 23 || d > 59) {
+                soyle("Saati anlayamadım.")
+                return true
+            }
+            niyet = Intent(AlarmClock.ACTION_SET_ALARM)
+                .putExtra(AlarmClock.EXTRA_HOUR, h)
+                .putExtra(AlarmClock.EXTRA_MINUTES, d)
+            onay = String.format("Saat %02d:%02d için alarm kuruyorum.", h, d)
+        } else {
+            soyle("Saati ya da süreyi anlayamadım.")
+            return true
+        }
+        niyet.putExtra(AlarmClock.EXTRA_MESSAGE, soz)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(niyet)
+            soyle(onay)
+        } catch (e: Exception) {
+            soyle("Saat uygulamasında bunu kuramadım.")
+        }
+        return true
+    }
+
+    private fun soyle(metin: String, kimlik: String = "bitti") {
+        val temiz = metin.replace("*", "").take(TextToSpeech.getMaxSpeechInputLength())
+        guncelle(temiz)
+        if (tts.speak(temiz, TextToSpeech.QUEUE_FLUSH, null, kimlik) != TextToSpeech.SUCCESS) bekle()
+    }
+
+    override fun onError(error: Int) = bekle()
+    override fun onReadyForSpeech(params: Bundle?) {}
+    override fun onBeginningOfSpeech() {}
+    override fun onRmsChanged(rmsdB: Float) {}
+    override fun onBufferReceived(buffer: ByteArray?) {}
+    override fun onEndOfSpeech() {}
+    override fun onPartialResults(partialResults: Bundle?) {}
+    override fun onEvent(eventType: Int, params: Bundle?) {}
+
+    private fun bildirim(metin: String): Notification {
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel("tulpar", "Tulpar", NotificationManager.IMPORTANCE_LOW)
+        )
+        val dur = PendingIntent.getService(
+            this, 0, Intent(this, TulparServisi::class.java).setAction("DUR"),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Builder(this, "tulpar")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("Tulpar")
+            .setContentText(metin)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Durdur", dur).build())
+            .build()
+    }
+
+    private fun guncelle(metin: String) {
+        if (!kapandi) getSystemService(NotificationManager::class.java).notify(1, bildirim(metin))
+    }
+
+    override fun onDestroy() {
+        kapandi = true
+        uyandirmayiKapat()
+        komut?.destroy()
+        if (::tts.isInitialized) tts.shutdown()
+        model?.close()
+        kilit?.let { if (it.isHeld) it.release() }
+        super.onDestroy()
+    }
+}
