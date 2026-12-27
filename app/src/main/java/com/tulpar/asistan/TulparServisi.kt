@@ -40,6 +40,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     companion object {
         var durum = "Kapalı"
         var duyulan = ""
+        private const val ANLAMADIM = "Seni anlayamadım, tekrar çağırır mısın?"
     }
 
     private val ana = Handler(Looper.getMainLooper())
@@ -157,7 +158,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     override fun onFinalResult(hypothesis: String?) {}
     override fun onTimeout() {
         uyandirmayiKapat()
-        bekle()
+        soyle(ANLAMADIM)
     }
     override fun onError(exception: Exception?) {
         uyandirmayiKapat()
@@ -188,8 +189,8 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
 
     override fun onResults(sonuc: Bundle) {
         val soz = sonuc.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-        if (soz == null) {
-            bekle()
+        if (soz.isNullOrBlank()) {
+            soyle(ANLAMADIM)
             return
         }
         islet(soz)
@@ -303,7 +304,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
 
     override fun onError(error: Int) {
         duyulan = "Komut anlaşılamadı (kod $error)"
-        bekle()
+        soyle(ANLAMADIM)
     }
     override fun onReadyForSpeech(params: Bundle?) {}
     override fun onBeginningOfSpeech() {}
