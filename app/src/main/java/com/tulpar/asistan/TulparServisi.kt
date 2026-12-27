@@ -41,6 +41,8 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     companion object {
         var durum = "Kapalı"
         var duyulan = ""
+        var onayMetni = ""
+        private const val ONAY_SOZLUK = "[\"onaylıyorum\", \"iptal\", \"hayır\", \"[unk]\"]"
         private const val ANLAMADIM = "Seni anlayamadım, tekrar çağırır mısın?"
     }
 
@@ -58,6 +60,110 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     private var sesModeli: SpeakerModel? = null
     private var tanitim: MutableList<DoubleArray>? = null
     private var konustu = false
+    private val komutlar by lazy { Komutlar(this) }
+    private val kayitci by lazy { Kayit(this) }
+    private var bekleyenCevap: ((String) -> Unit)? = null
+    private var bekleyenIs: (() -> Unit)? = null
+    private var onayModu = false
+    private var dil: Pair<String, String>? = null
+
+    private val onaySuresi = Runnable { iptal("Onay gelmedi, iptal ettim.") }
+    private val kayitSonu = Runnable { kaydiBitir() }
+
+    fun de(metin: String) = soyle(metin, hizli = true)
+
+    fun sorCevap(soru: String, devam: (String) -> Unit) {
+        bekleyenCevap = devam
+        soyle(soru, "sor", hizli = true)
+    }
+
+    fun yabanciDinle(ad: String, kod: String) {
+        if (!internetVar()) return de("Çeviri için internet gerekiyor.")
+        dil = ad to kod
+        soyle("Konuşsun, dinliyorum.", "sor", hizli = true)
+    }
+
+    fun kayit(dakika: Int) {
+        soyle("$dakika dakikalık kayıt başlıyor. Küreye dokunursan biter.", "kayit$dakika", hizli = true)
+    }
+
+    private fun kaydiBitir() {
+        ana.removeCallbacks(kayitSonu)
+        if (!kayitci.suruyor) return
+        kayitci.bitir()
+        de("Kaydı Yaver klasörüne aldım.")
+    }
+
+    /** Orta riskte tanınan sesle, yüksek riskte ya da ses izi yoksa ekrandan onay. */
+    fun onayIste(metin: String, yuksek: Boolean, islem: () -> Unit) {
+        bekleyenIs = islem
+        onayMetni = metin
+        ana.removeCallbacks(onaySuresi)
+        if (yuksek || sesModeli == null || !SesKimligi.kayitli(ayarlar())) ekranOnayi()
+        else soyle("$metin. Onaylıyor musun?", "onay", hizli = true)
+    }
+
+    private fun ekranOnayi() {
+        ana.removeCallbacks(onaySuresi)
+        ana.postDelayed(onaySuresi, 30000)
+        try {
+            startActivity(Intent(this, OnayActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        } catch (e: Exception) {
+            iptal("Onay ekranını açamadım.")
+            return
+        }
+        soyle("$onayMetni. Onay için ekrana dokun.", hizli = true)
+    }
+
+    private fun onayDinle() {
+        val m = model ?: return
+        uyandirmayiKapat()
+        try {
+            val r = Recognizer(m, 16000f, ONAY_SOZLUK)
+            sesModeli?.let { r.setSpeakerModel(it) }
+            tanici = r
+            onayModu = true
+            uyandirma = SpeechService(r, 16000f).also { it.startListening(this, 10000) }
+            guncelle("\"Onaylıyorum\" ya da \"iptal\" de")
+        } catch (e: Exception) {
+            ekranOnayi()
+        }
+    }
+
+    private fun onayla() {
+        ana.removeCallbacks(onaySuresi)
+        val islem = bekleyenIs ?: return
+        bekleyenIs = null
+        onayModu = false
+        uyandirmayiKapat()
+        islem()
+    }
+
+    private fun iptal(neden: String) {
+        ana.removeCallbacks(onaySuresi)
+        if (bekleyenIs == null) return
+        bekleyenIs = null
+        onayModu = false
+        uyandirmayiKapat()
+        de(neden)
+    }
+
+    private fun sonrasi(kimlik: String) {
+        when {
+            kimlik == "sor" -> komutDinle()
+            kimlik == "onay" -> onayDinle()
+            kimlik.startsWith("kayit") -> {
+                val dakika = kimlik.removePrefix("kayit").toInt()
+                uyandirmayiKapat()
+                if (kayitci.baslat()) {
+                    ana.postDelayed(kayitSonu, dakika * 60000L)
+                    guncelle("Kayıt sürüyor. Bitirmek için küreye dokun.")
+                } else de("Kayıt başlatamadım.")
+            }
+            else -> bekle()
+        }
+    }
 
     /** Çağrıldıktan sonra 5 saniye ses gelmezse yeniden uykuya döner. */
     private val uyku = Runnable {
@@ -84,6 +190,12 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         }
         if (model == null && !yukleniyor) {
             hazirla()
+        } else if (intent?.action == "ONAY") {
+            onayla()
+        } else if (intent?.action == "IPTAL") {
+            iptal("İptal ettim.")
+        } else if (intent?.action == "DINLE" && kayitci.suruyor) {
+            kaydiBitir()
         } else if (intent?.action == "TANIT" && model != null) {
             sus()
             if (sesModeli == null) {
@@ -123,7 +235,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String?) {}
                 override fun onDone(id: String?) {
-                    ana.post { if (id == "sor") komutDinle() else bekle() }
+                    ana.post { sonrasi(id ?: "") }
                 }
                 @Deprecated("Deprecated in Java")
                 override fun onError(id: String?) {
@@ -152,7 +264,10 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     /** İnternetsiz uyandırma dinlemesi. */
     private fun bekle() {
         val m = model ?: return
-        if (kapandi || uyandirma != null) return
+        if (kapandi || uyandirma != null || kayitci.suruyor) return
+        bekleyenCevap = null
+        dil = null
+        onayModu = false
         ana.removeCallbacks(uyku)
         komutModu = false
         komut?.destroy()
@@ -184,6 +299,19 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         val soz = veri.optString(anahtar)
         if (soz.isBlank()) return
         duyulan = if (goster()) soz else ""
+        if (onayModu) {
+            if (anahtar != "text") return
+            val kelimeler = soz.split(" ")
+            if (kelimeler.contains("iptal") || kelimeler.contains("hayır")) iptal("İptal ettim.")
+            else if (kelimeler.contains("onaylıyorum")) {
+                if (benimSesim(veri)) onayla() else {
+                    onayModu = false
+                    uyandirmayiKapat()
+                    ekranOnayi()
+                }
+            }
+            return
+        }
         if (komutModu) {
             konustu = true
             ana.removeCallbacks(uyku)
@@ -238,7 +366,8 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     override fun onFinalResult(hypothesis: String?) {}
     override fun onTimeout() {
         uyandirmayiKapat()
-        if (konustu) soyle(ANLAMADIM) else bekle()
+        if (onayModu) iptal("Onay gelmedi, iptal ettim.")
+        else if (konustu) soyle(ANLAMADIM) else bekle()
     }
     override fun onError(exception: Exception?) {
         uyandirmayiKapat()
@@ -264,7 +393,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
             it.startListening(
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, dil?.second ?: "tr-TR")
             )
         }
         guncelle("Dinliyorum...")
@@ -301,6 +430,14 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     }
 
     private fun islet(soz: String) {
+        val cevapBekleyen = bekleyenCevap
+        bekleyenCevap = null
+        val yabanci = dil
+        dil = null
+        if (soz.lowercase(Locale("tr", "TR")).trim() in listOf("iptal", "vazgeç", "boş ver")) return de("İptal ettim.")
+        if (yabanci != null) return cevir(yabanci.first, soz)
+        if (cevapBekleyen != null) return cevapBekleyen(soz)
+        if (komutlar.dene(soz)) return
         val s = soz.lowercase(Locale("tr", "TR"))
         Hesap.coz(Sayilar.cevir(s))?.let {
             soyle(it, hizli = true)
@@ -333,6 +470,16 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
                 ?: yanit
                 ?: Yerel.sor(applicationContext, soz)?.let { "Telefondaki küçük modele göre: $it" }
                 ?: "Şu an yapay zekâya ulaşamıyorum ve bu konuda telefonda kayıtlı bilgim yok."
+            ana.post { if (!kapandi) soyle(cevap) }
+        }
+    }
+
+    private fun cevir(dilAdi: String, soz: String) {
+        guncelle("Çeviriyorum...")
+        val beyin = Beyin(getSharedPreferences("tulpar", MODE_PRIVATE))
+        thread {
+            val cevap = beyin.sor("Şu $dilAdi sözü Türkçeye çevir, yalnızca çeviriyi yaz: $soz")
+                ?: "Çeviri servisine ulaşamadım."
             ana.post { if (!kapandi) soyle(cevap) }
         }
     }
@@ -394,7 +541,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
             val oldu = ses.soyle(temiz)
             ana.post {
                 if (kapandi) return@post
-                if (!oldu) telefonSesi(temiz, kimlik) else if (kimlik == "sor") komutDinle() else bekle()
+                if (!oldu) telefonSesi(temiz, kimlik) else sonrasi(kimlik)
             }
         }
     }
@@ -452,6 +599,9 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         kapandi = true
         ana.removeCallbacks(uyku)
         durum = "Kapalı"
+        ana.removeCallbacks(kayitSonu)
+        ana.removeCallbacks(onaySuresi)
+        kayitci.bitir()
         uyandirmayiKapat()
         komut?.destroy()
         if (::tts.isInitialized) tts.shutdown()

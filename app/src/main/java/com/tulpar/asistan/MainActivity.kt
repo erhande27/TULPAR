@@ -95,6 +95,11 @@ class MainActivity : Activity() {
             d.apply()
             ayarlar.visibility = View.GONE
         })
+        ayarlar.addView(dugme("Telefon izinlerini ver") {
+            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
+                Manifest.permission.CALL_PHONE, Manifest.permission.READ_CALENDAR,
+                Manifest.permission.WRITE_CALENDAR), 3)
+        })
         ayarlar.addView(dugme("Sesimi tanıt (ses kilidi)") {
             if (TulparServisi.durum == "Kapalı") {
                 Toast.makeText(this, "Önce küreye dokunup Yaver'i aç.", Toast.LENGTH_LONG).show()
@@ -248,6 +253,7 @@ class MainActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(kod: Int, izinler: Array<out String>, sonuclar: IntArray) {
+        if (kod != 1) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) baslat()
         else durumYazisi.text = "Mikrofon izni olmadan seni duyamam."
     }
