@@ -24,6 +24,7 @@ import android.speech.tts.UtteranceProgressListener
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
+import org.vosk.SpeakerModel
 import org.vosk.android.SpeechService
 import org.vosk.android.StorageService
 import java.text.SimpleDateFormat
@@ -54,6 +55,19 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     private var kapandi = false
     private var yukleniyor = false
     private var komutModu = false
+    private var sesModeli: SpeakerModel? = null
+    private var tanitim: MutableList<DoubleArray>? = null
+    private var konustu = false
+
+    /** Çağrıldıktan sonra 5 saniye ses gelmezse yeniden uykuya döner. */
+    private val uyku = Runnable {
+        komut?.destroy()
+        komut = null
+        uyandirmayiKapat()
+        bekle()
+    }
+
+    private fun ayarlar() = getSharedPreferences("tulpar", MODE_PRIVATE)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -70,14 +84,29 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         }
         if (model == null && !yukleniyor) {
             hazirla()
+        } else if (intent?.action == "TANIT" && model != null) {
+            sus()
+            if (sesModeli == null) {
+                soyle("Ses tanıma modeli yüklenemedi.", hizli = true)
+            } else {
+                tanitim = mutableListOf()
+                soyle("Sesini tanıyacağım. Sessiz bir yerde, beş kez, aralıklı olarak, hey Tulpar de.", hizli = true)
+            }
         } else if (intent?.action == "DINLE" && model != null) {
-            uyandirmayiKapat()
-            komut?.destroy()
-            komut = null
-            ses.dur()
+            sus()
+            tanitim = null
             soyle("Efendim?", "sor")
         }
         return START_NOT_STICKY
+    }
+
+    private fun sus() {
+        ana.removeCallbacks(uyku)
+        uyandirmayiKapat()
+        komut?.destroy()
+        komut = null
+        ses.dur()
+        tts.stop()
     }
 
     private fun hazirla() {
@@ -102,9 +131,19 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
                 }
             })
             StorageService.unpack(this, "model-tr", "model", { m ->
-                if (!kapandi) {
-                    model = m
-                    bekle()
+                thread {
+                    val kimlik = try {
+                        SpeakerModel(StorageService.sync(this, "model-spk", "spk"))
+                    } catch (e: Exception) {
+                        null
+                    }
+                    ana.post {
+                        if (!kapandi) {
+                            sesModeli = kimlik
+                            model = m
+                            bekle()
+                        }
+                    }
                 }
             }, { e -> guncelle("Model yüklenemedi: ${e.message}") })
         }
@@ -114,14 +153,18 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     private fun bekle() {
         val m = model ?: return
         if (kapandi || uyandirma != null) return
+        ana.removeCallbacks(uyku)
         komutModu = false
         komut?.destroy()
         komut = null
         try {
             val r = Recognizer(m, 16000f)
+            sesModeli?.let { r.setSpeakerModel(it) }
             tanici = r
             uyandirma = SpeechService(r, 16000f).also { it.startListening(this) }
-            guncelle("\"Tulpar\" demeni bekliyorum")
+            val ornek = tanitim
+            guncelle(if (ornek == null) "\"Tulpar\" demeni bekliyorum"
+                else "\"Hey Tulpar\" de (${ornek.size}/${SesKimligi.ORNEK})")
         } catch (e: Exception) {
             guncelle("Mikrofon açılamadı: ${e.message}")
         }
@@ -137,22 +180,58 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
 
     private fun kontrol(json: String?, anahtar: String) {
         if (json == null || uyandirma == null) return
-        val soz = JSONObject(json).optString(anahtar)
+        val veri = JSONObject(json)
+        val soz = veri.optString(anahtar)
         if (soz.isBlank()) return
         duyulan = if (goster()) soz else ""
         if (komutModu) {
+            konustu = true
+            ana.removeCallbacks(uyku)
             if (anahtar == "text") {
                 uyandirmayiKapat()
                 islet(soz)
             }
             return
         }
-        if (UyandirmaSozu.gecti(soz)) {
-            uyandirmayiKapat()
-            soyle("Efendim?", "sor")
+        if (tanitim != null) {
+            if (anahtar == "text") ornekEkle(veri)
+            return
+        }
+        // Ses kilidi varken ses izi yalnızca cümle bitince gelir.
+        val kilitli = SesKimligi.kayitli(ayarlar())
+        if (UyandirmaSozu.gecti(soz) && (!kilitli || anahtar == "text")) {
+            if (!kilitli || benimSesim(veri)) {
+                uyandirmayiKapat()
+                soyle("Efendim?", "sor")
+            }
         } else if (anahtar == "text" && goster()) {
             // Uyandırma kelimesi yanlış duyuluyorsa buradan görülür.
             guncelle("Duyduğum: $soz")
+        }
+    }
+
+    private fun benimSesim(veri: JSONObject): Boolean {
+        val v = SesKimligi.vektor(veri)
+        val fark = v?.let { SesKimligi.uzaklik(ayarlar(), it) }
+        val benim = fark != null && fark <= SesKimligi.sinir(ayarlar())
+        if (!benim) {
+            val ayrinti = if (goster() && fark != null) " (fark %.2f)".format(fark) else ""
+            guncelle("Sesi tanımadım$ayrinti")
+        }
+        return benim
+    }
+
+    private fun ornekEkle(veri: JSONObject) {
+        val liste = tanitim ?: return
+        val v = SesKimligi.vektor(veri) ?: return
+        liste.add(v)
+        uyandirmayiKapat()
+        if (liste.size >= SesKimligi.ORNEK) {
+            SesKimligi.kaydet(ayarlar(), liste)
+            tanitim = null
+            soyle("Sesini tanıdım. Artık yalnızca sana uyanacağım.", hizli = true)
+        } else {
+            soyle("${liste.size}", hizli = true)
         }
     }
 
@@ -161,7 +240,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     override fun onFinalResult(hypothesis: String?) {}
     override fun onTimeout() {
         uyandirmayiKapat()
-        soyle(ANLAMADIM)
+        if (konustu) soyle(ANLAMADIM) else bekle()
     }
     override fun onError(exception: Exception?) {
         uyandirmayiKapat()
@@ -175,6 +254,9 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         if (kapandi) return
         komut?.destroy()
         komut = null
+        konustu = false
+        ana.removeCallbacks(uyku)
+        ana.postDelayed(uyku, 5000)
         if (!internetVar()) {
             cevrimdisiDinle()
             return
@@ -191,6 +273,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     }
 
     override fun onResults(sonuc: Bundle) {
+        ana.removeCallbacks(uyku)
         val soz = sonuc.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
         if (soz.isNullOrBlank()) {
             soyle(ANLAMADIM)
@@ -212,7 +295,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
             val r = Recognizer(m, 16000f)
             tanici = r
             komutModu = true
-            uyandirma = SpeechService(r, 16000f).also { it.startListening(this, 8000) }
+            uyandirma = SpeechService(r, 16000f).also { it.startListening(this, 15000) }
             guncelle("Dinliyorum (internetsiz)...")
         } catch (e: Exception) {
             bekle()
@@ -326,11 +409,19 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     }
 
     override fun onError(error: Int) {
+        ana.removeCallbacks(uyku)
+        if (!konustu) {
+            bekle()
+            return
+        }
         duyulan = "Komut anlaşılamadı (kod $error)"
         soyle(ANLAMADIM)
     }
     override fun onReadyForSpeech(params: Bundle?) {}
-    override fun onBeginningOfSpeech() {}
+    override fun onBeginningOfSpeech() {
+        konustu = true
+        ana.removeCallbacks(uyku)
+    }
     override fun onRmsChanged(rmsdB: Float) {}
     override fun onBufferReceived(buffer: ByteArray?) {}
     override fun onEndOfSpeech() {}
@@ -361,12 +452,14 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
 
     override fun onDestroy() {
         kapandi = true
+        ana.removeCallbacks(uyku)
         durum = "Kapalı"
         uyandirmayiKapat()
         komut?.destroy()
         if (::tts.isInitialized) tts.shutdown()
         if (::ses.isInitialized) ses.dur()
         model?.close()
+        sesModeli?.close()
         kilit?.let { if (it.isHeld) it.release() }
         super.onDestroy()
     }

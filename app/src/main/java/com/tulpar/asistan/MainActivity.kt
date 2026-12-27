@@ -95,6 +95,26 @@ class MainActivity : Activity() {
             d.apply()
             ayarlar.visibility = View.GONE
         })
+        ayarlar.addView(dugme("Sesimi tanıt (ses kilidi)") {
+            if (TulparServisi.durum == "Kapalı") {
+                Toast.makeText(this, "Önce küreye dokunup Tulpar'ı aç.", Toast.LENGTH_LONG).show()
+            } else {
+                startService(Intent(this, TulparServisi::class.java).setAction("TANIT"))
+            }
+        })
+        ayarlar.addView(dugme("Ses kilidini kaldır") {
+            ayar.edit().remove("sesizi").apply()
+            Toast.makeText(this, "Ses kilidi kaldırıldı.", Toast.LENGTH_SHORT).show()
+        })
+        val duzeyler = listOf(0.75f to "Gevşek", 0.6f to "Normal", 0.45f to "Sıkı")
+        fun duzeyAdi() = "Ses kilidi: " + (duzeyler.firstOrNull { it.first == ayar.getFloat("sinir", 0.6f) }?.second ?: "Normal")
+        lateinit var hassasiyet: Button
+        hassasiyet = dugme(duzeyAdi()) {
+            val i = duzeyler.indexOfFirst { it.first == ayar.getFloat("sinir", 0.6f) }
+            ayar.edit().putFloat("sinir", duzeyler[(i + 1) % duzeyler.size].first).apply()
+            hassasiyet.text = duzeyAdi()
+        }
+        ayarlar.addView(hassasiyet)
         ayarlar.addView(dugme("Sesi değiştir ve dinle") { sesDegistir() })
         ayarlar.addView(Switch(this).apply {
             text = "Doğal erkek ses (Gemini, günlük kotalı)"

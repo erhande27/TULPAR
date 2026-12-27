@@ -21,6 +21,12 @@ jobs:
           mkdir -p app/src/main/assets
           mv vosk-model-small-tr-0.3 app/src/main/assets/model-tr
           echo tr-0.3 > app/src/main/assets/model-tr/uuid
+      - name: Ses kimligi modelini indir
+        run: |
+          curl -fsSLo spk.zip https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip
+          unzip -q spk.zip
+          mv vosk-model-spk-0.4 app/src/main/assets/model-spk
+          echo spk-0.4 > app/src/main/assets/model-spk/uuid
       - uses: actions/cache@v4
         with:
           path: ~/imza
