@@ -23,7 +23,13 @@ jobs:
           echo tr-0.3 > app/src/main/assets/model-tr/uuid
       - name: Uyandirma kelimesi sozlukte mi
         run: |
-          for k in yaver yarın yavaş merhaba; do echo "KELIME $k $(strings -e S app/src/main/assets/model-tr/Gr.fst | grep -cx ".\{0,4\}$k")"; done
+          python3 - <<'PY'
+          import glob, struct
+          veri = b"".join(open(f, "rb").read() for f in glob.glob("app/src/main/assets/model-tr/*.fst"))
+          for k in ["yaver", "merhaba", "evet"]:
+              b = k.encode()
+              print("KELIME", k, veri.count(struct.pack("<i", len(b)) + b), veri.count(b))
+          PY
       - name: Ses kimligi modelini indir
         run: |
           curl -fsSLo spk.zip https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip
