@@ -90,7 +90,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
                 soyle("Ses tanıma modeli yüklenemedi.", hizli = true)
             } else {
                 tanitim = mutableListOf()
-                soyle("Sesini tanıyacağım. Sessiz bir yerde, beş kez, aralıklı olarak, hey Tulpar de.", hizli = true)
+                soyle("Sesini tanıyacağım. Sessiz bir yerde, beş kez, aralıklı olarak, hey yaver de.", hizli = true)
             }
         } else if (intent?.action == "DINLE" && model != null) {
             sus()
@@ -158,13 +158,13 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         komut?.destroy()
         komut = null
         try {
-            val r = Recognizer(m, 16000f)
+            val r = Recognizer(m, 16000f, UyandirmaSozu.SOZLUK)
             sesModeli?.let { r.setSpeakerModel(it) }
             tanici = r
             uyandirma = SpeechService(r, 16000f).also { it.startListening(this) }
             val ornek = tanitim
-            guncelle(if (ornek == null) "\"Tulpar\" demeni bekliyorum"
-                else "\"Hey Tulpar\" de (${ornek.size}/${SesKimligi.ORNEK})")
+            guncelle(if (ornek == null) "\"Yaver\" demeni bekliyorum"
+                else "\"Hey Yaver\" de (${ornek.size}/${SesKimligi.ORNEK})")
         } catch (e: Exception) {
             guncelle("Mikrofon açılamadı: ${e.message}")
         }
@@ -204,9 +204,6 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
                 uyandirmayiKapat()
                 soyle("Efendim?", "sor")
             }
-        } else if (anahtar == "text" && goster()) {
-            // Uyandırma kelimesi yanlış duyuluyorsa buradan görülür.
-            guncelle("Duyduğum: $soz")
         }
     }
 
@@ -223,6 +220,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
 
     private fun ornekEkle(veri: JSONObject) {
         val liste = tanitim ?: return
+        if (!UyandirmaSozu.gecti(veri.optString("text"))) return
         val v = SesKimligi.vektor(veri) ?: return
         liste.add(v)
         uyandirmayiKapat()
@@ -430,7 +428,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
 
     private fun bildirim(metin: String): Notification {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel("tulpar", "Tulpar", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel("tulpar", "Yaver", NotificationManager.IMPORTANCE_LOW)
         )
         val dur = PendingIntent.getService(
             this, 0, Intent(this, TulparServisi::class.java).setAction("DUR"),
@@ -438,7 +436,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         )
         return Notification.Builder(this, "tulpar")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Tulpar")
+            .setContentTitle("Yaver")
             .setContentText(metin)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Durdur", dur).build())

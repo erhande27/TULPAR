@@ -14,7 +14,7 @@ object SesKimligi {
         return DoubleArray(dizi.length()) { dizi.getDouble(it) }
     }
 
-    fun kayitli(ayar: SharedPreferences) = !ayar.getString("sesizi", "").isNullOrBlank()
+    fun kayitli(ayar: SharedPreferences) = !ayar.getString("sesizi_yaver", "").isNullOrBlank()
 
     fun kaydet(ayar: SharedPreferences, ornekler: List<DoubleArray>) {
         val birim = ornekler.map { v ->
@@ -22,12 +22,12 @@ object SesKimligi {
             DoubleArray(v.size) { v[it] / n }
         }
         val ortalama = DoubleArray(birim[0].size) { i -> birim.sumOf { it[i] } / birim.size }
-        ayar.edit().putString("sesizi", ortalama.joinToString(",")).apply()
+        ayar.edit().putString("sesizi_yaver", ortalama.joinToString(",")).apply()
     }
 
     /** 0: aynı ses, büyüdükçe farklı. */
     fun uzaklik(ayar: SharedPreferences, v: DoubleArray): Double {
-        val iz = ayar.getString("sesizi", "")!!.split(",").map { it.toDouble() }
+        val iz = ayar.getString("sesizi_yaver", "")!!.split(",").map { it.toDouble() }
         var carpim = 0.0
         var a = 0.0
         var b = 0.0

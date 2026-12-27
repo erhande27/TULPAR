@@ -102,7 +102,7 @@ class Kure(context: Context) : View(context) {
         boya.typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL)
         boya.textSize = yari * 0.17f
         boya.letterSpacing = 0.3f
-        c.drawText("TULPAR", x, y + boya.textSize * 0.35f, boya)
+        c.drawText("YAVER", x, y + boya.textSize * 0.35f, boya)
         postInvalidateOnAnimation()
     }
 }

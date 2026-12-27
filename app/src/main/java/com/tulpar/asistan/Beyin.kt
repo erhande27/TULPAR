@@ -32,7 +32,7 @@ class Beyin(private val ayar: SharedPreferences) {
         )
     }
 
-    private val kural = "Adın Tulpar. Türkçe, kısa ve net cevap ver; cevabın sesli okunacak. " +
+    private val kural = "Adın Yaver. Türkçe, kısa ve net cevap ver; cevabın sesli okunacak. " +
         "Uydurma. Konu hakkında güvenilir bilgin yoksa yalnızca BILMIYORUM yaz."
 
     /**

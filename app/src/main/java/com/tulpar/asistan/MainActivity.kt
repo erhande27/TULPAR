@@ -60,7 +60,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = arka
 
         halka = Kure(this).apply {
-            contentDescription = "Tulpar küresi"
+            contentDescription = "Yaver küresi"
             setOnClickListener {
                 if (TulparServisi.durum == "Kapalı") baslat()
                 else startService(Intent(this@MainActivity, TulparServisi::class.java).setAction("DINLE"))
@@ -69,7 +69,7 @@ class MainActivity : Activity() {
         durumYazisi = metin(18f, yazi)
         canli = metin(15f, altin)
         val ipucu = metin(14f, soluk).apply {
-            text = "Küreye dokun: aç ya da hemen dinlet. Sesle: \"Tulpar\""
+            text = "Küreye dokun: aç ya da hemen dinlet. Sesle: \"Yaver\""
         }
         val durdur = dugme("Dinlemeyi durdur") {
             stopService(Intent(this, TulparServisi::class.java))
@@ -97,13 +97,13 @@ class MainActivity : Activity() {
         })
         ayarlar.addView(dugme("Sesimi tanıt (ses kilidi)") {
             if (TulparServisi.durum == "Kapalı") {
-                Toast.makeText(this, "Önce küreye dokunup Tulpar'ı aç.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Önce küreye dokunup Yaver'i aç.", Toast.LENGTH_LONG).show()
             } else {
                 startService(Intent(this, TulparServisi::class.java).setAction("TANIT"))
             }
         })
         ayarlar.addView(dugme("Ses kilidini kaldır") {
-            ayar.edit().remove("sesizi").apply()
+            ayar.edit().remove("sesizi_yaver").apply()
             Toast.makeText(this, "Ses kilidi kaldırıldı.", Toast.LENGTH_SHORT).show()
         })
         val duzeyler = listOf(0.75f to "Gevşek", 0.6f to "Normal", 0.45f to "Sıkı")
@@ -203,7 +203,7 @@ class MainActivity : Activity() {
             ayar.edit().putString("ses", sesler[sira].name).apply()
         }
         t.setPitch(0.8f)
-        t.speak("Merhaba, ben Tulpar. Sesim böyle.", TextToSpeech.QUEUE_FLUSH, null, "deneme")
+        t.speak("Merhaba, ben Yaver. Sesim böyle.", TextToSpeech.QUEUE_FLUSH, null, "deneme")
     }
 
     private fun baslat() {
