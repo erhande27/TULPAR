@@ -135,7 +135,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         if (json == null || uyandirma == null) return
         val soz = JSONObject(json).optString(anahtar)
         if (soz.isBlank()) return
-        duyulan = soz
+        duyulan = if (goster()) soz else ""
         if (komutModu) {
             if (anahtar == "text") {
                 uyandirmayiKapat()
@@ -146,7 +146,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         if (UyandirmaSozu.gecti(soz)) {
             uyandirmayiKapat()
             soyle("Efendim?", "sor")
-        } else if (anahtar == "text") {
+        } else if (anahtar == "text" && goster()) {
             // Uyandırma kelimesi yanlış duyuluyorsa buradan görülür.
             guncelle("Duyduğum: $soz")
         }
@@ -163,6 +163,9 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         uyandirmayiKapat()
         guncelle("Dinleme hatası: ${exception?.message}")
     }
+
+    /** Kapalıyken duyulanlar ve cevaplar ne ekranda ne bildirimde görünür. */
+    private fun goster() = getSharedPreferences("tulpar", MODE_PRIVATE).getBoolean("goster", false)
 
     private fun komutDinle() {
         if (kapandi) return
@@ -234,7 +237,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
             soyle(rehber ?: "İnternet yok ve bu konuda telefonda kayıtlı bilgim yok.")
             return
         }
-        guncelle("Düşünüyorum: $soz")
+        guncelle("Düşünüyorum...")
         val beyin = Beyin(getSharedPreferences("tulpar", MODE_PRIVATE))
         thread {
             val cevap = beyin.sor(soz) ?: rehber ?: if (beyin.anahtarVar())
@@ -290,7 +293,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
 
     private fun soyle(metin: String, kimlik: String = "bitti") {
         val temiz = metin.replace("*", "").take(TextToSpeech.getMaxSpeechInputLength())
-        guncelle(temiz)
+        guncelle(if (goster()) temiz else "Cevap veriyorum...")
         if (tts.speak(temiz, TextToSpeech.QUEUE_FLUSH, null, kimlik) != TextToSpeech.SUCCESS) bekle()
     }
 

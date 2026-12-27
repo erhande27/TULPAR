@@ -15,6 +15,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 
 /** Yalnızca ayar ekranı: anahtarları kaydeder, dinlemeyi başlatır. */
@@ -78,11 +79,19 @@ class MainActivity : Activity() {
             }
         }
         canli = TextView(this).apply { textSize = 18f }
+        val goster = Switch(this).apply {
+            text = "Duyduklarımı göster (deneme için)"
+            isChecked = ayar.getBoolean("goster", false)
+            setOnCheckedChangeListener { _, acik ->
+                ayar.edit().putBoolean("goster", acik).apply()
+                if (!acik) TulparServisi.duyulan = ""
+            }
+        }
 
         val kutu = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 80, 40, 40)
-            (alanlar.map { it.second } + listOf(baslat, dene, durdur, ekran, canli)).forEach { addView(it) }
+            (alanlar.map { it.second } + listOf(baslat, dene, durdur, goster, ekran, canli)).forEach { addView(it) }
         }
         setContentView(ScrollView(this).apply { addView(kutu) })
     }
