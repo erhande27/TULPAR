@@ -36,6 +36,12 @@ import org.vosk.android.RecognitionListener as UyandirmaDinleyici
 /** Arka planda "Tulpar" kelimesini bekler, duyunca komutu alır. */
 class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
 
+    /** Ayar ekranında gösterilen durum; sorun aramayı kolaylaştırır. */
+    companion object {
+        var durum = "Kapalı"
+        var duyulan = ""
+    }
+
     private val ana = Handler(Looper.getMainLooper())
     private lateinit var tts: TextToSpeech
     private var model: Model? = null
@@ -60,7 +66,14 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         } else {
             startForeground(1, bildirim)
         }
-        if (model == null && !yukleniyor) hazirla()
+        if (model == null && !yukleniyor) {
+            hazirla()
+        } else if (intent?.action == "DINLE" && model != null) {
+            uyandirmayiKapat()
+            komut?.destroy()
+            komut = null
+            soyle("Efendim?", "sor")
+        }
         return START_NOT_STICKY
     }
 
@@ -122,6 +135,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         if (json == null || uyandirma == null) return
         val soz = JSONObject(json).optString(anahtar)
         if (soz.isBlank()) return
+        duyulan = soz
         if (komutModu) {
             if (anahtar == "text") {
                 uyandirmayiKapat()
@@ -129,7 +143,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
             }
             return
         }
-        if (Regex("tulpar|tul par|tolpar|tulpa").containsMatchIn(soz)) {
+        if (UyandirmaSozu.gecti(soz)) {
             uyandirmayiKapat()
             soyle("Efendim?", "sor")
         } else if (anahtar == "text") {
@@ -280,7 +294,10 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         if (tts.speak(temiz, TextToSpeech.QUEUE_FLUSH, null, kimlik) != TextToSpeech.SUCCESS) bekle()
     }
 
-    override fun onError(error: Int) = bekle()
+    override fun onError(error: Int) {
+        duyulan = "Komut anlaşılamadı (kod $error)"
+        bekle()
+    }
     override fun onReadyForSpeech(params: Bundle?) {}
     override fun onBeginningOfSpeech() {}
     override fun onRmsChanged(rmsdB: Float) {}
@@ -307,11 +324,13 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     }
 
     private fun guncelle(metin: String) {
+        durum = metin
         if (!kapandi) getSystemService(NotificationManager::class.java).notify(1, bildirim(metin))
     }
 
     override fun onDestroy() {
         kapandi = true
+        durum = "Kapalı"
         uyandirmayiKapat()
         komut?.destroy()
         if (::tts.isInitialized) tts.shutdown()

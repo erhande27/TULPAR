@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
 import android.widget.Button
@@ -19,6 +21,24 @@ import android.widget.TextView
 class MainActivity : Activity() {
 
     private lateinit var ekran: TextView
+    private lateinit var canli: TextView
+    private val zaman = Handler(Looper.getMainLooper())
+    private val yenile = object : Runnable {
+        override fun run() {
+            canli.text = "\nDurum: ${TulparServisi.durum}\nDuyduğum: ${TulparServisi.duyulan}"
+            zaman.postDelayed(this, 500)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        zaman.post(yenile)
+    }
+
+    override fun onPause() {
+        zaman.removeCallbacks(yenile)
+        super.onPause()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,11 +67,22 @@ class MainActivity : Activity() {
             }
         }
         ekran = TextView(this).apply { textSize = 18f }
+        val dene = Button(this).apply {
+            text = "Deneme: adını söylemeden dinle"
+            setOnClickListener {
+                if (TulparServisi.durum == "Kapalı") {
+                    ekran.text = "Önce dinlemeyi başlat."
+                } else {
+                    startService(Intent(this@MainActivity, TulparServisi::class.java).setAction("DINLE"))
+                }
+            }
+        }
+        canli = TextView(this).apply { textSize = 18f }
 
         val kutu = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 80, 40, 40)
-            (alanlar.map { it.second } + listOf(baslat, durdur, ekran)).forEach { addView(it) }
+            (alanlar.map { it.second } + listOf(baslat, dene, durdur, ekran, canli)).forEach { addView(it) }
         }
         setContentView(ScrollView(this).apply { addView(kutu) })
     }
