@@ -7,6 +7,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -23,6 +26,8 @@ import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.android.SpeechService
 import org.vosk.android.StorageService
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
 import android.speech.RecognitionListener as KomutDinleyici
@@ -40,6 +45,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     private var kilit: PowerManager.WakeLock? = null
     private var kapandi = false
     private var yukleniyor = false
+    private var komutModu = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -91,6 +97,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     private fun bekle() {
         val m = model ?: return
         if (kapandi || uyandirma != null) return
+        komutModu = false
         komut?.destroy()
         komut = null
         try {
@@ -115,6 +122,13 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
         if (json == null || uyandirma == null) return
         val soz = JSONObject(json).optString(anahtar)
         if (soz.isBlank()) return
+        if (komutModu) {
+            if (anahtar == "text") {
+                uyandirmayiKapat()
+                islet(soz)
+            }
+            return
+        }
         if (Regex("tulpar|tul par|tolpar|tulpa").containsMatchIn(soz)) {
             uyandirmayiKapat()
             soyle("Efendim?", "sor")
@@ -127,7 +141,10 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     override fun onPartialResult(hypothesis: String?) = kontrol(hypothesis, "partial")
     override fun onResult(hypothesis: String?) = kontrol(hypothesis, "text")
     override fun onFinalResult(hypothesis: String?) {}
-    override fun onTimeout() {}
+    override fun onTimeout() {
+        uyandirmayiKapat()
+        bekle()
+    }
     override fun onError(exception: Exception?) {
         uyandirmayiKapat()
         guncelle("Dinleme hatası: ${exception?.message}")
@@ -136,6 +153,11 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
     private fun komutDinle() {
         if (kapandi) return
         komut?.destroy()
+        komut = null
+        if (!internetVar()) {
+            cevrimdisiDinle()
+            return
+        }
         komut = SpeechRecognizer.createSpeechRecognizer(this).also {
             it.setRecognitionListener(this)
             it.startListening(
@@ -153,23 +175,67 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
             bekle()
             return
         }
+        islet(soz)
+    }
+
+    private fun internetVar(): Boolean {
+        val c = getSystemService(ConnectivityManager::class.java)
+        return c.getNetworkCapabilities(c.activeNetwork)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+    }
+
+    /** İnternet yokken komutu da telefondaki modelle dinler. */
+    private fun cevrimdisiDinle() {
+        val m = model ?: return
+        try {
+            val r = Recognizer(m, 16000f)
+            tanici = r
+            komutModu = true
+            uyandirma = SpeechService(r, 16000f).also { it.startListening(this, 8000) }
+            guncelle("Dinliyorum (internetsiz)...")
+        } catch (e: Exception) {
+            bekle()
+        }
+    }
+
+    private fun islet(soz: String) {
+        val s = soz.lowercase(Locale("tr", "TR"))
         if (alarmKomutu(soz)) return
+        if (s.contains("saat kaç")) {
+            soyle("Saat " + SimpleDateFormat("HH:mm", Locale("tr", "TR")).format(Date()))
+            return
+        }
+        if (s.contains("tarih") || s.contains("günlerden")) {
+            soyle(SimpleDateFormat("d MMMM yyyy EEEE", Locale("tr", "TR")).format(Date()))
+            return
+        }
+        if (s.contains("pil") && (s.contains("kaç") || s.contains("durum") || s.contains("yüzde"))) {
+            val yuzde = getSystemService(BatteryManager::class.java)
+                .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            soyle("Pil yüzde $yuzde.")
+            return
+        }
+        val rehber = Rehber.bul(s)
+        if (!internetVar()) {
+            soyle(rehber ?: "İnternet yok ve bu konuda telefonda kayıtlı bilgim yok.")
+            return
+        }
         guncelle("Düşünüyorum: $soz")
-        val ayar = getSharedPreferences("tulpar", MODE_PRIVATE)
-        val beyin = Beyin(ayar.getString("gemini", "")!!, ayar.getString("groq", "")!!)
+        val beyin = Beyin(getSharedPreferences("tulpar", MODE_PRIVATE))
         thread {
-            val cevap = beyin.sor(soz)
+            val cevap = beyin.sor(soz) ?: rehber ?: if (beyin.anahtarVar())
+                "Şu an hiçbir yapay zekâya ulaşamadım." else "Önce en az bir API anahtarı girmelisin."
             ana.post { if (!kapandi) soyle(cevap) }
         }
     }
 
     /** İnternetsiz çalışan komutlar: "5 dakika sonra ... hatırlat", "saat 7:30 alarm kur". */
     private fun alarmKomutu(soz: String): Boolean {
-        val s = soz.lowercase(Locale("tr", "TR"))
+        val s = Sayilar.cevir(soz.lowercase(Locale("tr", "TR")))
         if (!s.contains("alarm") && !s.contains("hatırlat") && !s.contains("zamanlayıcı")) return false
 
         val sure = Regex("(\\d+)\\s*(dakika|saat) sonra").find(s)
-        val saat = Regex("saat (\\d{1,2})(?:[:.](\\d{2}))?").find(s)
+        val saat = Regex("saat (\\d{1,2})(?:[:. ](\\d{1,2}))?( buçuk)?").find(s)
         val niyet: Intent
         val onay: String
         if (sure != null) {
@@ -183,7 +249,7 @@ class TulparServisi : Service(), UyandirmaDinleyici, KomutDinleyici {
             onay = "${sure.value} için zamanlayıcı kuruyorum."
         } else if (saat != null) {
             val h = saat.groupValues[1].toInt()
-            val d = saat.groupValues[2].ifEmpty { "0" }.toInt()
+            val d = if (saat.groupValues[3].isNotEmpty()) 30 else saat.groupValues[2].ifEmpty { "0" }.toInt()
             if (h > 23 || d > 59) {
                 soyle("Saati anlayamadım.")
                 return true

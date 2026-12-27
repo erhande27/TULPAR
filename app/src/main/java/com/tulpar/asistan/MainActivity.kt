@@ -29,15 +29,13 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(ayar.getString(ad, ""))
         }
-        val gemini = alan("Gemini API anahtarı", "gemini")
-        val groq = alan("Groq API anahtarı (yedek)", "groq")
+        val alanlar = Beyin.SAGLAYICILAR.map { it.anahtar to alan("${it.ad} API anahtarı", it.anahtar) }
         val baslat = Button(this).apply {
             text = "Kaydet ve dinlemeyi başlat"
             setOnClickListener {
-                ayar.edit()
-                    .putString("gemini", gemini.text.toString().trim())
-                    .putString("groq", groq.text.toString().trim())
-                    .apply()
+                val d = ayar.edit()
+                alanlar.forEach { (ad, kutu) -> d.putString(ad, kutu.text.toString().trim()) }
+                d.apply()
                 baslat()
             }
         }
@@ -53,7 +51,7 @@ class MainActivity : Activity() {
         val kutu = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 80, 40, 40)
-            listOf(gemini, groq, baslat, durdur, ekran).forEach { addView(it) }
+            (alanlar.map { it.second } + listOf(baslat, durdur, ekran)).forEach { addView(it) }
         }
         setContentView(ScrollView(this).apply { addView(kutu) })
     }
