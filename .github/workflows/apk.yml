@@ -22,7 +22,8 @@ jobs:
           mv vosk-model-small-tr-0.3 app/src/main/assets/model-tr
           echo tr-0.3 > app/src/main/assets/model-tr/uuid
       - name: Uyandirma kelimesi sozlukte mi
-        run: grep -rhwE "yaver" app/src/main/assets/model-tr --include=words.txt || echo "SOZLUK-YOK $(find app/src/main/assets/model-tr -type f | tr '\n' ' ')"
+        run: |
+          for k in yaver yarın yavaş merhaba; do echo "KELIME $k $(strings -e S app/src/main/assets/model-tr/Gr.fst | grep -cx ".\{0,4\}$k")"; done
       - name: Ses kimligi modelini indir
         run: |
           curl -fsSLo spk.zip https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip
