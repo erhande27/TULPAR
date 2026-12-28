@@ -45,6 +45,16 @@ class Komutlar(private val y: TulparServisi) {
             y.yabanciDinle(dil, diller.getValue(dil))
             return true
         }
+        val gorselSozu = var_("görsel", "resim", "resm", "fotoğraf")
+        val gosterIstegi = Regex("(?<!\\p{L})(göster|gösterir misin|bul|bulur musun|getir)(?!\\p{L})").containsMatchIn(s)
+        if (gorselSozu && gosterIstegi) {
+            gorsel(s)
+            return true
+        }
+        if (gorselSozu && var_("paylaş", "gönder", "yolla")) {
+            y.de("Telefondaki fotoğrafları henüz paylaşamıyorum.")
+            return true
+        }
         val muzikSozu = var_("müzik", "müziğ", "şarkı", "türkü")
         if (muzikSozu && fiil("durdur", "kapat", "sustur")) {
             medyaTusu(KeyEvent.KEYCODE_MEDIA_PAUSE, "Durdurdum.")
@@ -110,6 +120,20 @@ class Komutlar(private val y: TulparServisi) {
         } catch (e: Exception) {
             y.de("Işığı kullanamadım.")
         }
+    }
+
+    /** İstenen görselleri Google Görseller'de açar. */
+    private fun gorsel(s: String, soruldu: Boolean = false) {
+        val aranan = s.replace(Regex("(?<!\\p{L})(görsel\\p{L}*|resim\\p{L}*|resm\\p{L}+|fotoğraf\\p{L}*|göster|gösterir misin|" +
+            "bul|bulur musun|getir|bana|bir|biraz|lütfen|internetten)(?!\\p{L})"), " ")
+            .replace(Regex("[.?!,]"), "").trim().replace(Regex("\\s+"), " ")
+        if (aranan.isBlank()) {
+            if (soruldu) y.de("Neyin görselini istediğini anlayamadım.")
+            else y.sorCevap("Neyin görselini istersin?") { gorsel(it.lowercase(tr), true) }
+            return
+        }
+        ac(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?tbm=isch&q=" + Uri.encode(aranan))),
+            "$aranan görsellerini açıyorum.")
     }
 
     /** İstenen parçayı müzik uygulamasında arayıp çaldırır. */
