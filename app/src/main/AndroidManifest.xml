@@ -38,14 +38,5 @@
             android:foregroundServiceType="microphone" />
         <activity android:name=".OnayActivity" android:exported="false" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.DeviceDefault.Dialog" />
-        <service
-            android:name=".BildirimDinleyici"
-            android:exported="false"
-            android:label="Yaver"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
     </application>
 </manifest>

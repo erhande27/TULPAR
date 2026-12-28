@@ -123,9 +123,6 @@ class MainActivity : Activity() {
                 Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         })
-        ayarlar.addView(dugme("Bildirim okuma izni ver") {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        })
         ayarlar.addView(dugme("Telefon izinlerini ver") {
             requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
                 Manifest.permission.CALL_PHONE, Manifest.permission.READ_CALENDAR,

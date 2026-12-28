@@ -126,7 +126,7 @@ class Komutlar(private val y: TulparServisi) {
         }
     }
 
-    /** Bildirim okuma, günaydın özeti, takvim sorma, hava ve notlar. */
+    /** Günaydın özeti, takvim sorma, hava ve notlar. */
     private fun gunlukKomut(s: String, ham: String): Boolean {
         fun gecer(k: String) = Regex(k).containsMatchIn(s)
         val gun = if (s.contains("yarın")) 1 else 0
@@ -143,7 +143,8 @@ class Komutlar(private val y: TulparServisi) {
             gecer("notlar(ım)?(ı)? (sil|temizle)") ->
                 y.onayIste("Bütün notlar silinecek", true) { Gunluk.notlariSil(y); y.de("Notları sildim.") }
             gecer("(mesaj|bildirim|mail|gmail|e-?posta)\\p{L}* .*(oku|kontrol et)|(mesaj|bildirim|mail)\\p{L}* var mı|" +
-                "kim yazmış|bana kim yazdı") -> bildirimOku(s)
+                "kim yazmış|bana kim yazdı") ->
+                y.de("Bildirim okuma kapalı: telefonun güvenliği bu izni isteyen uygulamayı kurdurmuyor.")
             s.startsWith("günaydın") && s.length < 25 -> gunaydin()
             gecer("ne işim var|(bugün|yarın) ne(ler)? var|takvim(im)?de ne|toplantım (var mı|ne zaman)") -> {
                 if (izinli(Manifest.permission.READ_CALENDAR)) y.de(Gunluk.takvim(y, gun))
@@ -168,23 +169,6 @@ class Komutlar(private val y: TulparServisi) {
         }
         Gunluk.notEkle(y, metin)
         y.de("Not aldım.")
-    }
-
-    private fun bildirimOku(s: String) {
-        val tur = when {
-            s.contains("mail") || s.contains("posta") -> "mail"
-            s.contains("whatsapp") || s.contains("vatsap") -> "whatsapp"
-            else -> null
-        }
-        val liste = BildirimDinleyici.oku(tur)
-        if (liste == null) {
-            ac(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
-                "Önce bildirim erişimi ver. Açılan listede Yaver'i aç.")
-            return
-        }
-        // Telefonun kendi sesiyle okunur; içerik internete gitmez.
-        y.de(if (liste.isEmpty()) "Okunmamış bildirim görünmüyor."
-            else "${liste.size} bildirim var. " + liste.take(6).joinToString(". "))
     }
 
     private fun sehirSor(devam: (String) -> Unit) {
