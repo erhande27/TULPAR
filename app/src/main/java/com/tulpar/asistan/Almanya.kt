@@ -100,7 +100,8 @@ class Almanya(private val y: TulparServisi) {
             return true
         }
         if (gecer("almanca (kart|kalıp|cümle)|acil almanca")) {
-            baslat(Intent(y, MainActivity::class.java).putExtra("almanca", true),
+            baslat(Intent(y, MainActivity::class.java).putExtra("almanca", true)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 "Almanca cümleleri açıyorum. Birine dokun, ben okuyayım.")
             return true
         }
