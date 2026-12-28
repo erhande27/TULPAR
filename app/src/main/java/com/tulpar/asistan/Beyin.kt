@@ -71,6 +71,7 @@ class Beyin(private val ayar: SharedPreferences) {
         "tablo, liste işareti ve bağlantı yazma. Bugün " +
         SimpleDateFormat("d MMMM yyyy EEEE, HH:mm", Locale("tr", "TR")).format(Date()) + ". " +
         "Kullanıcının sorusu eksik ya da belirsizse tek bir kısa soru sor. " +
+        "Şiir, marş, şarkı sözü gibi metinleri ezberden yazma; konusunu anlat, tam metin için resmi kaynağa bakılmasını söyle. " +
         "Uydurma. Konu hakkında güvenilir bilgin yoksa yalnızca BILMIYORUM yaz."
 
     /**

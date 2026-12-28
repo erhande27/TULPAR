@@ -555,6 +555,11 @@ class TulparServisi : Service(), UyandirmaDinleyici {
         if (soz.lowercase(Locale("tr", "TR")).trim() in listOf("iptal", "vazgeç", "boş ver")) return de("İptal ettim.")
         if (yabanci != null) return cevir(yabanci.first, soz)
         if (cevapBekleyen != null) return cevapBekleyen(soz)
+        Metinler.bul(soz.lowercase(Locale("tr", "TR")))?.let {
+            sonCevap = it
+            soyle(it.metin, hizli = true)
+            return
+        }
         if (komutlar.dene(soz)) return
         val s = soz.lowercase(Locale("tr", "TR"))
         Hesap.coz(Sayilar.cevir(s))?.let {
@@ -588,7 +593,7 @@ class TulparServisi : Service(), UyandirmaDinleyici {
             val cevap = yanit?.takeUnless { it.metin == Beyin.BILGI_YOK }
                 ?: rehber?.let { Yanit(it, "Telefondaki ilk yardım rehberi") }
                 ?: yanit
-                ?: Yerel.sor(uygulama, soz)?.let {
+                ?: Yerel.sor(uygulama, soz).takeUnless { Regex("şiir|marş|kıta|sözleri").containsMatchIn(s) }?.let {
                     Yanit("Telefondaki küçük modele göre: $it", "Kaynak yok: telefondaki küçük model, yanılabilir")
                 }
                 ?: Yanit("Şu an yapay zekâya ulaşamıyorum ve bu konuda telefonda kayıtlı bilgim yok.", "")
