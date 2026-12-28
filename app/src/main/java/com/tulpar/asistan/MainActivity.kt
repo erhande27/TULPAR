@@ -17,6 +17,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.app.AlertDialog
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -125,7 +126,8 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         })
         ayarlar.addView(dugme("Telefon izinlerini ver") {
-            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
                 Manifest.permission.CALL_PHONE, Manifest.permission.READ_CALENDAR,
                 Manifest.permission.WRITE_CALENDAR,
                 if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
@@ -216,7 +218,10 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(48), dp(16), dp(32))
         }
         val sohbet = dugme("💬  Yazışma") { startActivity(Intent(this, SohbetActivity::class.java)) }
-        listOf(sohbet, durdur, ayarDugmesi, ayarlar).forEach {
+        val ben = dugme("👤  Ben ve ailem") { profilAc() }
+        val rotaYaz = dugme("🚛  Adres yaz, rota aç") { adresSor() }
+        val almanca = dugme("🇩🇪  Almanca cümleler") { almancaAc() }
+        listOf(sohbet, rotaYaz, almanca, ben, durdur, ayarDugmesi, ayarlar).forEach {
             icerik.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
         menu = FrameLayout(this).apply {
@@ -245,6 +250,83 @@ class MainActivity : Activity() {
         })
 
         tts = TextToSpeech(this) { }
+        if (intent?.getBooleanExtra("almanca", false) == true) almancaAc()
+    }
+
+    override fun onNewIntent(niyet: Intent) {
+        super.onNewIntent(niyet)
+        if (niyet.getBooleanExtra("almanca", false)) almancaAc()
+    }
+
+    private fun almancaAc() {
+        val adlar = Almanya.KALIPLAR.map { "${it.first}\n${it.second}" }.toTypedArray()
+        val pencere = AlertDialog.Builder(this)
+            .setTitle("Dokun, Almanca okusun")
+            .setItems(adlar, null)
+            .setNegativeButton("Kapat", null)
+            .create()
+        pencere.show()
+        // Pencere açık kalsın; art arda birkaç cümle okutulabilsin.
+        pencere.listView.setOnItemClickListener { _, _, sira, _ ->
+            tts?.language = Locale.GERMANY
+            tts?.speak(Almanya.KALIPLAR[sira].second, TextToSpeech.QUEUE_FLUSH, null, "almanca")
+        }
+    }
+
+    private fun adresSor() {
+        val kutu = EditText(this).apply { hint = "Örnek: Musterstraße 5, 20095 Hamburg" }
+        AlertDialog.Builder(this)
+            .setTitle("Nereye?")
+            .setView(kutu)
+            .setPositiveButton("Rota aç") { _, _ ->
+                val adres = kutu.text.toString().trim()
+                if (adres.isNotEmpty()) {
+                    Toast.makeText(this, Almanya.rotaAc(this, adres), Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
+    private fun profilAc() {
+        val ayar = getSharedPreferences("tulpar", MODE_PRIVATE)
+        val alanlar = listOf(
+            "sehir" to "Almanya'da şehir",
+            "depo" to "İş yeri / depo adresi",
+            "hastalik" to "Kronik hastalığım",
+            "aile" to "Ailem (örnek: eşim, 2 çocuk)",
+            "acilNo" to "Acilde mesaj gidecek numara (+49... / +90...)"
+        ).map { (ad, ipucu) ->
+            ad to EditText(this).apply {
+                hint = ipucu
+                setText(ayar.getString(ad, ""))
+            }
+        }
+        val tirci = Switch(this).apply {
+            text = "Tır şoförüyüm (araba rotası açma)"
+            isChecked = ayar.getBoolean("tirci", false)
+        }
+        val not = TextView(this).apply {
+            text = "Şehir, hastalık ve aile bilgisi, sana uygun cevap için sorularınla birlikte " +
+                "yapay zekâ servislerine gönderilir. İstemezsen boş bırak."
+        }
+        val liste = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            alanlar.forEach { addView(it.second) }
+            addView(tirci)
+            addView(not)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Ben ve ailem")
+            .setView(ScrollView(this).apply { addView(liste) })
+            .setPositiveButton("Kaydet") { _, _ ->
+                val d = ayar.edit()
+                alanlar.forEach { (ad, kutu) -> d.putString(ad, kutu.text.toString().trim()) }
+                d.putBoolean("tirci", tirci.isChecked).apply()
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
     }
 
     /** Son cevabı, altında küçük yazıyla dayanağı ve dokunulabilir kaynaklarıyla gösterir. */

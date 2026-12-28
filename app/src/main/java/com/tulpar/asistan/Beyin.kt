@@ -70,7 +70,20 @@ class Beyin(private val ayar: SharedPreferences) {
         private val ARASTIR = Regex(
             "(?<!\\p{L})(araştır|internetten|kaynak|güncel|son dakika|haber|bugün|dün|bu hafta|bu yıl|şu an|" +
             "şimdi|kaç tl|kaç lira|fiyat|dolar|euro|altın|borsa|hava durumu|maç|skor|kim kazandı|seçim|" +
+            "kira|maaş|vize|oturum izni|sigorta|vergi|ücret|anmeldung|ehliyet|" +
             "cumhurbaşkanı|başbakan|bakanı|en son|bul bana|bulabilir misin|202[5-9])")
+    }
+
+    /** Kullanıcının kendi yazdığı bilgiler; boş alanlar eklenmez. */
+    private fun profil(): String {
+        val parcalar = listOf("sehir" to "Yaşadığı ya da gideceği şehir", "hastalik" to "Kronik hastalığı",
+            "aile" to "Ailesi").mapNotNull { (k, ad) ->
+            ayar.getString(k, "")?.takeIf { it.isNotBlank() }?.let { "$ad: $it" }
+        } + listOfNotNull(if (ayar.getBoolean("tirci", false))
+            "Mesleği: Almanya'da tır şoförü (Türkiye'den yeni gidiyor, Almanca bilmiyor)" else null)
+        if (parcalar.isEmpty()) return ""
+        return " Kullanıcı hakkında (yalnızca ilgiliyse kullan): " + parcalar.joinToString("; ") +
+            ". Sağlık konusunda teşhis koyma, ilaç dozu verme; doktora yönlendir."
     }
 
     private fun kural() = "Adın Yaver. Türkçe, kısa ve net cevap ver; cevabın sesli okunacak, " +
@@ -78,7 +91,7 @@ class Beyin(private val ayar: SharedPreferences) {
         SimpleDateFormat("d MMMM yyyy EEEE, HH:mm", Locale("tr", "TR")).format(Date()) + ". " +
         "Kullanıcının sorusu eksik ya da belirsizse tek bir kısa soru sor. " +
         "Şiir, marş, şarkı sözü gibi metinleri ezberden yazma; konusunu anlat, tam metin için resmi kaynağa bakılmasını söyle. " +
-        "Uydurma. Emin değilsen, bilgin eski olabilirse ya da bulamıyorsan yalnızca BILMIYORUM yaz; o zaman internette aranacak."
+        "Uydurma. Emin değilsen, bilgin eski olabilirse ya da bulamıyorsan yalnızca BILMIYORUM yaz; o zaman internette aranacak." + profil()
 
     /**
      * Sıra: (güncel konuda internet araması) → yapay zekâlar → internet araması → ansiklopedi.
@@ -119,7 +132,7 @@ class Beyin(private val ayar: SharedPreferences) {
             "ayrıntılı cevap ver. Kod istenirse eksiksiz kodu ``` blokları içinde yaz ve nasıl çalıştırılacağını " +
             "kısaca anlat. Fikir istenirse seçenekleri, artı eksilerini ve önerini söyle. Uydurma; emin " +
             "olmadığını belirt. Kod çalıştıramaz, dosya oluşturamazsın. Bugün " +
-            SimpleDateFormat("d MMMM yyyy", Locale("tr", "TR")).format(Date()) + "."
+            SimpleDateFormat("d MMMM yyyy", Locale("tr", "TR")).format(Date()) + "." + profil()
         val istenen = mesajlar(kural, gecmisim, soru)
         if (derin) ortakAkil(soru, istenen)?.let { return it }
         val sonuc = yarisma(istenen, 45000) ?: return null

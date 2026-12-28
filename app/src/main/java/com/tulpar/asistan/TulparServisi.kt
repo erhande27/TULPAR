@@ -283,7 +283,11 @@ class TulparServisi : Service(), UyandirmaDinleyici {
         }
         val bildirim = bildirim("Hazırlanıyor...")
         if (Build.VERSION.SDK_INT >= 30) {
-            startForeground(1, bildirim, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            // Konum izni varsa arka planda da "neredeyim" ve acil mesaj çalışsın.
+            val konum = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            startForeground(1, bildirim, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                (if (konum) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0))
         } else {
             startForeground(1, bildirim)
         }

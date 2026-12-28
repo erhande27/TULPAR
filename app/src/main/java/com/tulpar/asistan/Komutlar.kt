@@ -36,6 +36,8 @@ class Komutlar(private val y: TulparServisi) {
     private val diller = mapOf("ingilizce" to "en-US", "almanca" to "de-DE", "fransızca" to "fr-FR",
         "arapça" to "ar-SA", "rusça" to "ru-RU", "ispanyolca" to "es-ES")
 
+    private val almanya by lazy { Almanya(y) }
+
     /** Komut tanındıysa true döner. */
     fun dene(soz: String): Boolean {
         val s = soz.lowercase(tr).replace('’', '\'').trim()
@@ -58,6 +60,7 @@ class Komutlar(private val y: TulparServisi) {
             ac(Intent(y, SohbetActivity::class.java), "Yazışma ekranını açıyorum.")
             return true
         }
+        if (almanya.dene(s)) return true
         if (gunlukKomut(s, soz)) return true
         val gorselSozu = var_("görsel", "resim", "resm", "fotoğraf")
         val gosterIstegi = Regex("(?<!\\p{L})(göster|gösterir misin|bul|bulur musun|getir)(?!\\p{L})").containsMatchIn(s)
@@ -361,7 +364,7 @@ class Komutlar(private val y: TulparServisi) {
             y.sorCevap("Nereye?") { rota("$it rota") }
             return
         }
-        ac(Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(yer))), "$yer için rota açıyorum.")
+        y.de(Almanya.rotaAc(y, yer))
     }
 
     private fun sade(m: String) = m.lowercase(tr).replace(Regex("[^\\p{L}\\p{N} ]"), "").trim()
