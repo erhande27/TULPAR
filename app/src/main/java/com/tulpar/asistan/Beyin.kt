@@ -63,7 +63,7 @@ class Beyin(private val ayar: SharedPreferences) {
         private val ARASTIR = Regex(
             "(?<!\\p{L})(araştır|internetten|kaynak|güncel|son dakika|haber|bugün|dün|bu hafta|bu yıl|şu an|" +
             "şimdi|kaç tl|kaç lira|fiyat|dolar|euro|altın|borsa|hava durumu|maç|skor|kim kazandı|seçim|" +
-            "cumhurbaşkanı|başbakan|bakanı|en son|202[5-9])")
+            "cumhurbaşkanı|başbakan|bakanı|en son|bul bana|bulabilir misin|202[5-9])")
     }
 
     private fun kural() = "Adın Yaver. Türkçe, kısa ve net cevap ver; cevabın sesli okunacak, " +
@@ -71,7 +71,7 @@ class Beyin(private val ayar: SharedPreferences) {
         SimpleDateFormat("d MMMM yyyy EEEE, HH:mm", Locale("tr", "TR")).format(Date()) + ". " +
         "Kullanıcının sorusu eksik ya da belirsizse tek bir kısa soru sor. " +
         "Şiir, marş, şarkı sözü gibi metinleri ezberden yazma; konusunu anlat, tam metin için resmi kaynağa bakılmasını söyle. " +
-        "Uydurma. Konu hakkında güvenilir bilgin yoksa yalnızca BILMIYORUM yaz."
+        "Uydurma. Emin değilsen, bilgin eski olabilirse ya da bulamıyorsan yalnızca BILMIYORUM yaz; o zaman internette aranacak."
 
     /**
      * Güncel konularda önce internette arar. Diğerlerinde yapay zekâlar yarışır,

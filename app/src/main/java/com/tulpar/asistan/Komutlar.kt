@@ -1,6 +1,9 @@
 package com.tulpar.asistan
 
 import android.Manifest
+import android.app.SearchManager
+import android.media.AudioManager
+import android.view.KeyEvent
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -40,6 +43,20 @@ class Komutlar(private val y: TulparServisi) {
         val dil = diller.keys.firstOrNull { s.contains(it) }
         if (dil != null && (var_("dinle") || s.contains("${dil}den") || s.contains("${dil}dan"))) {
             y.yabanciDinle(dil, diller.getValue(dil))
+            return true
+        }
+        val muzikSozu = var_("müzik", "müziğ", "şarkı", "türkü")
+        if (muzikSozu && fiil("durdur", "kapat", "sustur")) {
+            medyaTusu(KeyEvent.KEYCODE_MEDIA_PAUSE, "Durdurdum.")
+            return true
+        }
+        if (var_("sonraki şarkı", "sıradaki şarkı", "şarkıyı geç")) {
+            medyaTusu(KeyEvent.KEYCODE_MEDIA_NEXT, "Geçiyorum.")
+            return true
+        }
+        val calIstegi = Regex("(?<!\\p{L})(çal|çalar mısın|çalsana|dinlet|oynat)$").containsMatchIn(s.trimEnd('.', '?', '!'))
+        if ((calIstegi && !var_("alarm", "zil")) || (muzikSozu && fiil("aç", "başlat"))) {
+            muzik(s)
             return true
         }
         when {
@@ -93,6 +110,58 @@ class Komutlar(private val y: TulparServisi) {
         } catch (e: Exception) {
             y.de("Işığı kullanamadım.")
         }
+    }
+
+    /** İstenen parçayı müzik uygulamasında arayıp çaldırır. */
+    private fun muzik(s: String, soruldu: Boolean = false) {
+        val youtube = s.contains("youtube") && !s.contains("youtube music") && !s.contains("youtube müzik")
+        val spotify = s.contains("spotify")
+        val atilacak = "youtube music|youtube müzik|youtube|spotify|müzik|müziği|şarkı|şarkısı|şarkısını|şarkılar|" +
+            "şarkıları|şarkılarını|türkü|türküsü|türküsünü|türküler|aç|açar mısın|çal|çalar mısın|çalsana|dinlet|" +
+            "oynat|başlat|bana|bir|biraz|lütfen|dinlemek istiyorum"
+        val aranan = s.replace(Regex("(youtube|spotify)( music| müzik)?'?[td][ea]n?(?!\\p{L})"), " ")
+            .replace(Regex("(?<!\\p{L})($atilacak)(?!\\p{L})"), " ")
+            .replace(Regex("'[td][ea]n(?!\\p{L})"), "")
+            .replace(Regex("[.?!,]"), "")
+            .trim().replace(Regex("\\s+"), " ")
+        if (aranan.isBlank() && !soruldu) {
+            y.sorCevap("Ne dinlemek istersin?") { muzik(it.lowercase(tr), true) }
+            return
+        }
+        val sorgu = aranan.ifBlank { "türkçe müzik" }
+        fun cal(paket: String) = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+            .setPackage(paket)
+            .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+            .putExtra(SearchManager.QUERY, sorgu)
+        val ytMusic = cal("com.google.android.apps.youtube.music") to "$sorgu çalıyorum."
+        val spo = cal("com.spotify.music") to "$sorgu çalıyorum."
+        val yt = Intent(Intent.ACTION_SEARCH).setPackage("com.google.android.youtube")
+            .putExtra(SearchManager.QUERY, sorgu) to "YouTube'da $sorgu aradım, birine dokun."
+        val web = Intent(Intent.ACTION_VIEW,
+            Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(sorgu))) to
+            "$sorgu için arama sayfasını açtım."
+        val sira = when {
+            youtube -> listOf(yt, web)
+            spotify -> listOf(spo, ytMusic, web)
+            else -> listOf(ytMusic, spo, yt, web)
+        }
+        for ((niyet, onay) in sira) {
+            try {
+                y.startActivity(niyet.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                y.de(onay)
+                return
+            } catch (e: Exception) {
+                // Bu uygulama yok; sıradakini dene.
+            }
+        }
+        y.de("Müzik açabileceğim bir uygulama bulamadım.")
+    }
+
+    private fun medyaTusu(tus: Int, onay: String) {
+        val am = y.getSystemService(AudioManager::class.java)
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, tus))
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, tus))
+        y.de(onay)
     }
 
     private fun rota(s: String) {
