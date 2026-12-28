@@ -28,19 +28,18 @@ class Beyin(private val ayar: SharedPreferences) {
         const val BILGI_YOK = "Bu konuda bilgim yok."
         /** Kotası biten ya da anahtarı reddedilen sağlayıcı bir süre kenarda bekler. */
         private val bekleyenler = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        // İlk iki sırada testte hızlı cevap verenler yarışır; diğerleri yedektir.
         val SAGLAYICILAR = listOf(
-            Saglayici("Gemini", "gemini",
-                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-flash-latest"),
-            Saglayici("Groq", "groq",
-                "https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b"),
             Saglayici("Gemini Lite", "gemini",
                 "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-flash-lite-latest"),
+            Saglayici("Groq", "groq",
+                "https://api.groq.com/openai/v1/chat/completions", "openai/gpt-oss-120b"),
             Saglayici("OpenRouter", "openrouter",
                 "https://openrouter.ai/api/v1/chat/completions", "openrouter/free"),
+            Saglayici("Gemini", "gemini",
+                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "gemini-flash-latest"),
             Saglayici("NVIDIA", "nvidia",
-                "https://integrate.api.nvidia.com/v1/chat/completions", "nvidia/nemotron-3.5-bolt-e4b"),
-            Saglayici("SambaNova", "sambanova",
-                "https://api.sambanova.ai/v1/chat/completions", "gpt-oss-120b")
+                "https://integrate.api.nvidia.com/v1/chat/completions", "nvidia/nemotron-3.5-lightning-30b-a3b")
         )
 
         /** Son konuşmalar: "peki ya o?" gibi devam soruları için. Yalnızca bellekte, 3 dakika. */
