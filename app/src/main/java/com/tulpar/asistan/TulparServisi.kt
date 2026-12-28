@@ -45,6 +45,8 @@ class TulparServisi : Service(), UyandirmaDinleyici {
         var duyulan = ""
         var onayMetni = ""
         private const val ONAY_SOZLUK = "[\"onaylıyorum\", \"iptal\", \"hayır\", \"[unk]\"]"
+        private const val SUS_SOZLUK =
+            "[\"yaver sus\", \"yaver dur\", \"yaver\", \"sus\", \"dur\", \"yavaş\", \"yarın\", \"yer\", \"var\", \"[unk]\"]"
         private const val ANLAMADIM = "Seni anlayamadım, tekrar çağırır mısın?"
         /** Ana ekranda gösterilen son cevap; yalnızca bellekte durur. */
         @Volatile var sonCevap: Yanit? = null
@@ -84,6 +86,7 @@ class TulparServisi : Service(), UyandirmaDinleyici {
     private var bekleyenCevap: ((String) -> Unit)? = null
     private var bekleyenIs: (() -> Unit)? = null
     private var onayModu = false
+    private var konusuyor = false
     /** Yaver bir soru sordu, cevap bekliyor. */
     private var soruAcik = false
     private var tekrarHakki = 1
@@ -98,6 +101,34 @@ class TulparServisi : Service(), UyandirmaDinleyici {
     private val kayitSonu = Runnable { kaydiBitir() }
 
     fun de(metin: String) = soyle(metin, hizli = true)
+
+    /** İnternet isteyen işi arka planda yapıp sonucunu okur ve ekranda gösterir. */
+    fun arkada(is_: () -> Yanit) {
+        guncelle("Hazırlıyorum...")
+        val no = ++islemNo
+        thread {
+            val sonuc = is_()
+            ana.post {
+                if (kapandi || no != islemNo) return@post
+                sonCevap = sonuc
+                soyle(sonuc.metin, hizli = true)
+            }
+        }
+    }
+
+    /** Uzun okuma sırasında yalnızca "Yaver sus" / "Yaver dur" dinlenir. */
+    private fun susmayiDinle() {
+        val m = model ?: return
+        if (uyandirma != null) return
+        try {
+            val r = Recognizer(m, 16000f, SUS_SOZLUK)
+            tanici = r
+            konusuyor = true
+            uyandirma = Dinleyici(r, this).also { it.basla() }
+        } catch (e: Exception) {
+            uyandirmayiKapat()
+        }
+    }
 
     fun sorCevap(soru: String, devam: (String) -> Unit) {
         bekleyenCevap = devam
@@ -314,6 +345,7 @@ class TulparServisi : Service(), UyandirmaDinleyici {
     /** İnternetsiz uyandırma dinlemesi. */
     private fun bekle() {
         val m = model ?: return
+        if (konusuyor) uyandirmayiKapat()
         if (kapandi || uyandirma != null || kayitci.suruyor) return
         bekleyenCevap = null
         dil = null
@@ -340,6 +372,7 @@ class TulparServisi : Service(), UyandirmaDinleyici {
     }
 
     private fun uyandirmayiKapat() {
+        konusuyor = false
         uyandirma?.dur()
         uyandirma = null
         tanici?.close()
@@ -352,6 +385,14 @@ class TulparServisi : Service(), UyandirmaDinleyici {
         val soz = veri.optString(anahtar)
         if (soz.isBlank()) return
         duyulan = if (goster()) soz else ""
+        if (konusuyor) {
+            if (soz.contains("yaver") && (soz.contains("sus") || soz.contains("dur"))) {
+                sus()
+                titre()
+                bekle()
+            }
+            return
+        }
         if (onayModu) {
             if (anahtar != "text") return
             val kelimeler = soz.split(" ")
@@ -673,6 +714,7 @@ class TulparServisi : Service(), UyandirmaDinleyici {
         sustur(false)
         val no = ++konusmaNo
         guncelle(if (goster()) temiz else "Cevap veriyorum...")
+        if (kimlik == "bitti" && temiz.length > 100) susmayiDinle()
         val dogal = getSharedPreferences("tulpar", MODE_PRIVATE).getBoolean("dogal", true)
         if (!dogal || hizli || !internetVar()) {
             telefonSesi(temiz, kimlik)

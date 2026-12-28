@@ -8,6 +8,7 @@ import android.app.SearchManager
 import android.media.AudioManager
 import android.view.KeyEvent
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
@@ -48,6 +49,7 @@ class Komutlar(private val y: TulparServisi) {
             y.yabanciDinle(dil, diller.getValue(dil))
             return true
         }
+        if (gunlukKomut(s, soz)) return true
         val gorselSozu = var_("görsel", "resim", "resm", "fotoğraf")
         val gosterIstegi = Regex("(?<!\\p{L})(göster|gösterir misin|bul|bulur musun|getir)(?!\\p{L})").containsMatchIn(s)
         if (gorselSozu && gosterIstegi) {
@@ -88,7 +90,6 @@ class Komutlar(private val y: TulparServisi) {
             var_("toplu") && var_("sms", "mesaj") -> topluSms()
             var_("whatsapp", "vatsap") -> mesaj(s, soz, true)
             var_("sms", "mesaj") && (var_("yaz", "gönder", "yolla") || fiil("at")) -> mesaj(s, soz, false)
-            var_("mail", "gmail", "e-posta", "eposta") -> y.de("E-postalarını henüz okuyamıyorum. Bu sonraki adım.")
             var_("doğum günü") && var_("ekle", "kaydet", "takvim") -> takvim(s, true)
             var_("toplantı", "takvim") && var_("ekle", "düzenle", "oluştur", "kaydet", "ayarla") -> takvim(s, false)
             s.endsWith(" ara") -> return ara(s.removeSuffix(" ara"))
@@ -122,6 +123,100 @@ class Komutlar(private val y: TulparServisi) {
             y.de(if (acik) "Işığı yaktım." else "Işığı söndürdüm.")
         } catch (e: Exception) {
             y.de("Işığı kullanamadım.")
+        }
+    }
+
+    /** Bildirim okuma, günaydın özeti, takvim sorma, hava ve notlar. */
+    private fun gunlukKomut(s: String, ham: String): Boolean {
+        fun gecer(k: String) = Regex(k).containsMatchIn(s)
+        val gun = if (s.contains("yarın")) 1 else 0
+        val notAl = Regex("(?<!\\p{L})(şunu |bunu )?(not al|not et)(?!\\p{L})").find(s)
+        when {
+            notAl != null -> {
+                val kalan = if (s.length == ham.trim().length) ham.trim().removeRange(notAl.range) else s.removeRange(notAl.range)
+                notAlindi(kalan.trim(' ', ':', ',', '.'))
+            }
+            gecer("notlar(ım)?(ı)? (oku|söyle|neler)|notlarım ne") -> {
+                val n = Gunluk.notlar(y)
+                y.de(if (n.isEmpty()) "Kayıtlı notun yok." else n.takeLast(10).joinToString(". "))
+            }
+            gecer("notlar(ım)?(ı)? (sil|temizle)") ->
+                y.onayIste("Bütün notlar silinecek", true) { Gunluk.notlariSil(y); y.de("Notları sildim.") }
+            gecer("(mesaj|bildirim|mail|gmail|e-?posta)\\p{L}* .*(oku|kontrol et)|(mesaj|bildirim|mail)\\p{L}* var mı|" +
+                "kim yazmış|bana kim yazdı") -> bildirimOku(s)
+            s.startsWith("günaydın") && s.length < 25 -> gunaydin()
+            gecer("ne işim var|(bugün|yarın) ne(ler)? var|takvim(im)?de ne|toplantım (var mı|ne zaman)") -> {
+                if (izinli(Manifest.permission.READ_CALENDAR)) y.de(Gunluk.takvim(y, gun))
+            }
+            gecer("şehrimi değiştir") -> sehirSor { y.de("Tamam, şehrin $it.") }
+            gecer("^((bugün|yarın) )?hava( durumu)?( nasıl| ne)?( (bugün|yarın))?[?.]?$") -> {
+                val sehir = y.getSharedPreferences("tulpar", Context.MODE_PRIVATE).getString("sehir", "").orEmpty()
+                if (sehir.isBlank()) sehirSor { havaSoyle(it, gun) } else havaSoyle(sehir, gun)
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun notAlindi(metin: String) {
+        if (metin.isBlank()) {
+            y.sorCevap("Ne not alayım?") {
+                Gunluk.notEkle(y, it)
+                y.de("Not aldım.")
+            }
+            return
+        }
+        Gunluk.notEkle(y, metin)
+        y.de("Not aldım.")
+    }
+
+    private fun bildirimOku(s: String) {
+        val tur = when {
+            s.contains("mail") || s.contains("posta") -> "mail"
+            s.contains("whatsapp") || s.contains("vatsap") -> "whatsapp"
+            else -> null
+        }
+        val liste = BildirimDinleyici.oku(tur)
+        if (liste == null) {
+            ac(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+                "Önce bildirim erişimi ver. Açılan listede Yaver'i aç.")
+            return
+        }
+        // Telefonun kendi sesiyle okunur; içerik internete gitmez.
+        y.de(if (liste.isEmpty()) "Okunmamış bildirim görünmüyor."
+            else "${liste.size} bildirim var. " + liste.take(6).joinToString(". "))
+    }
+
+    private fun sehirSor(devam: (String) -> Unit) {
+        y.sorCevap("Hangi şehirdesin?") {
+            val sehir = it.trim().trimEnd('.')
+            y.getSharedPreferences("tulpar", Context.MODE_PRIVATE).edit().putString("sehir", sehir).apply()
+            devam(sehir)
+        }
+    }
+
+    private fun havaSoyle(sehir: String, gun: Int) = y.arkada {
+        Yanit(Gunluk.hava(sehir, gun) ?: "Hava durumunu şu an alamadım.", "Open-Meteo",
+            listOf(Kaynak("open-meteo.com", "https://open-meteo.com")))
+    }
+
+    private fun gunaydin() {
+        val sehir = y.getSharedPreferences("tulpar", Context.MODE_PRIVATE).getString("sehir", "").orEmpty()
+        if (sehir.isBlank()) {
+            sehirSor { gunaydin() }
+            return
+        }
+        val takvimIzni = y.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+        y.arkada {
+            val haberler = Gunluk.haberler()
+            val parcalar = listOfNotNull(
+                "Günaydın. Bugün " + java.text.SimpleDateFormat("d MMMM EEEE", tr).format(java.util.Date()) + ".",
+                Gunluk.hava(sehir) ?: "Hava durumunu alamadım.",
+                if (takvimIzni) Gunluk.takvim(y, 0) else "Takvim izni verilmediği için programını bilmiyorum.",
+                if (haberler.isEmpty()) "Haberleri alamadım."
+                else "Öne çıkan haberler: " + haberler.joinToString(". ") { it.baslik.substringBeforeLast(" - ") } + "."
+            )
+            Yanit(parcalar.joinToString(" "), "Hava: Open-Meteo. Haberler: Google Haberler", haberler)
         }
     }
 
