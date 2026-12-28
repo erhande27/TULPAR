@@ -25,7 +25,7 @@ data class Yanit(val metin: String, val dayanak: String, val kaynaklar: List<Kay
 class Beyin(private val ayar: SharedPreferences) {
 
     companion object {
-        const val BILGI_YOK = "Bu konuda bilgim yok."
+        const val BILGI_YOK = "Konuyu araştırdım ancak bilgiye ulaşamadım."
         /** Kotası biten ya da anahtarı reddedilen sağlayıcı bir süre kenarda bekler. */
         private val bekleyenler = java.util.concurrent.ConcurrentHashMap<String, Long>()
         // İlk iki sırada testte hızlı cevap verenler yarışır; diğerleri yedektir.
@@ -74,54 +74,73 @@ class Beyin(private val ayar: SharedPreferences) {
         "Uydurma. Emin değilsen, bilgin eski olabilirse ya da bulamıyorsan yalnızca BILMIYORUM yaz; o zaman internette aranacak."
 
     /**
-     * Güncel konularda önce internette arar. Diğerlerinde yapay zekâlar yarışır,
-     * bilen çıkmazsa yine internette arar. Hiçbirine ulaşılamazsa null döner.
+     * Sıra: (güncel konuda internet araması) → yapay zekâlar → internet araması → ansiklopedi.
+     * Hiçbiri bulamazsa bunu açıkça söyler. Hiçbirine ulaşılamazsa null döner.
      */
     fun sor(soru: String): Yanit? {
         val gecmisim = gecmisAl()
         val guncel = ARASTIR.containsMatchIn(soru.lowercase(Locale("tr", "TR")))
+        var ulasildi = false
         var yanit: Yanit? = if (guncel) arastir(soru, gecmisim) else null
         if (yanit == null) {
             val sonuc = yaristir(soru, gecmisim)
-            yanit = sonuc
-            if (sonuc?.metin == BILGI_YOK && !guncel) yanit = arastir(soru, gecmisim) ?: sonuc
-            if (guncel && sonuc != null && sonuc.metin != BILGI_YOK) {
-                yanit = sonuc.copy(dayanak = sonuc.dayanak + " — internette arama yapılamadı, bilgi eski olabilir")
+            if (sonuc != null) ulasildi = true
+            yanit = sonuc?.takeUnless { it.metin == BILGI_YOK }
+            if (guncel && yanit != null) {
+                yanit = yanit.copy(dayanak = yanit.dayanak + " — internette arama yapılamadı, bilgi eski olabilir")
             }
         }
-        if (yanit != null && yanit.metin != BILGI_YOK) hatirla(soru, yanit.metin)
-        return yanit
+        if (yanit == null && !guncel) yanit = arastir(soru, gecmisim)
+        if (yanit == null) yanit = ansiklopediden(soru, gecmisim)
+        if (yanit != null) {
+            hatirla(soru, yanit.metin)
+            return yanit
+        }
+        if (!ulasildi) return null
+        return Yanit(BILGI_YOK, "Yapay zekâlar, internet araması ve Vikipedi denendi",
+            listOf(Kaynak("Google'da kendin bak",
+                "https://www.google.com/search?q=" + URLEncoder.encode(soru, "UTF-8"))))
     }
 
     private fun yaristir(soru: String, gecmisim: List<Pair<String, String>>): Yanit? {
+        val havuz = Executors.newSingleThreadExecutor()
+        // Ansiklopedi özeti varsa yapay zekâlara yardımcı olur; hem bilgi hem gerçek bağlantı verir.
+        val wiki = try {
+            havuz.submit(Callable { vikipedi(soru, "tr", 1).firstOrNull() }).get(2500, TimeUnit.MILLISECONDS)
+        } catch (e: Exception) {
+            null
+        } finally {
+            havuz.shutdownNow()
+        }
+        val ek = if (wiki == null) "" else
+            "\n\nAşağıdaki ansiklopedi özeti ilgisiz olabilir. Cevabında gerçekten kullandıysan " +
+            "cevabın sonuna [V] yaz.\n${wiki.first.baslik}: ${wiki.second}"
+        val (ad, ham) = yarisma(mesajlar(kural() + ek, gecmisim, soru)) ?: return null
+        if (ham == null) return Yanit(BILGI_YOK, "")
+        val kullandi = wiki != null && ham.contains("[V]")
+        return Yanit(ham.replace("[V]", "").trim(),
+            if (kullandi) "$ad, Vikipedi özetinden yararlandı" else "Kaynak yok: $ad kendi bilgisiyle cevapladı",
+            if (kullandi) listOf(wiki!!.first) else emptyList())
+    }
+
+    /** İlk bilen kazanır. Ulaşılan herkes bilmiyorsa metin null; kimseye ulaşılamazsa sonuç null. */
+    private fun yarisma(istenen: JSONArray): Pair<String, String?>? {
         var bilmeyenVar = false
         val havuz = Executors.newCachedThreadPool()
         try {
-            // Ansiklopedi aramasını yapay zekâlarla birlikte başlat; hem bilgi hem gerçek bağlantı verir.
-            val wikiIsi = havuz.submit(Callable { vikipedi(soru) })
-            val wiki = try { wikiIsi.get(2500, TimeUnit.MILLISECONDS) } catch (e: Exception) { null }
-            val ek = if (wiki == null) "" else
-                "\n\nAşağıdaki ansiklopedi özeti ilgisiz olabilir. Cevabında gerçekten kullandıysan " +
-                "cevabın sonuna [V] yaz.\n${wiki.first.baslik}: ${wiki.second}"
             for (dalga in listOf(SAGLAYICILAR.take(2), SAGLAYICILAR.drop(2))) {
                 val yaris = ExecutorCompletionService<Pair<String, String>>(havuz)
                 var sayi = 0
                 for (s in dalga) {
                     val key = ayar.getString(s.anahtar, "") ?: ""
                     if (key.isBlank() || beklemede(s.ad)) continue
-                    yaris.submit(Callable { s.ad to istek(s, key, mesajlar(kural() + ek, gecmisim, soru)) })
+                    yaris.submit(Callable { s.ad to istek(s, key, istenen) })
                     sayi++
                 }
                 repeat(sayi) {
                     try {
                         val (ad, ham) = yaris.take().get()
-                        if (!bilmiyor(ham)) {
-                            val kullandi = wiki != null && ham.contains("[V]")
-                            return Yanit(ham.replace("[V]", "").trim(),
-                                if (kullandi) "$ad, Vikipedi özetinden yararlandı"
-                                else "Kaynak yok: $ad kendi bilgisiyle cevapladı",
-                                if (kullandi) listOf(wiki!!.first) else emptyList())
-                        }
+                        if (!bilmiyor(ham)) return ad to ham
                         bilmeyenVar = true
                     } catch (e: Exception) {
                         // Bu yarışmacı düştü; diğerini bekle.
@@ -131,7 +150,21 @@ class Beyin(private val ayar: SharedPreferences) {
         } finally {
             havuz.shutdownNow()
         }
-        return if (bilmeyenVar) Yanit(BILGI_YOK, "") else null
+        return if (bilmeyenVar) "" to null else null
+    }
+
+    /** Son çare: Türkçe, olmazsa İngilizce Vikipedi'de birkaç sayfa bulup cevabı onlardan çıkartır. */
+    private fun ansiklopediden(soru: String, gecmisim: List<Pair<String, String>>): Yanit? {
+        for (dil in listOf("tr", "en")) {
+            val sayfalar = vikipedi(soru, dil, 3)
+            if (sayfalar.isEmpty()) continue
+            val kural = "Türkçe, kısa cevap ver. Yalnızca aşağıdaki metinlere dayan. " +
+                "Cevap bu metinlerde yoksa yalnızca BILMIYORUM yaz.\n\n" +
+                sayfalar.joinToString("\n\n") { "${it.first.baslik}: ${it.second}" }
+            val (ad, ham) = yarisma(mesajlar(kural, gecmisim, soru)) ?: return null
+            if (ham != null) return Yanit(ham, "$ad, Vikipedi sayfalarından", sayfalar.map { it.first })
+        }
+        return null
     }
 
     /** Groq'un sunucu tarafındaki internet araması. */
@@ -186,24 +219,27 @@ class Beyin(private val ayar: SharedPreferences) {
 
     private fun Uri(adres: String) = try { URL(adres).host.removePrefix("www.") } catch (e: Exception) { adres }
 
-    /** Anahtarsız Türkçe Vikipedi araması: ilk sonucun başlığı, adresi ve özeti. */
-    private fun vikipedi(soru: String): Pair<Kaynak, String>? {
-        val c = URL("https://tr.wikipedia.org/w/api.php?action=query&format=json&generator=search" +
-            "&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&exchars=900&gsrsearch=" +
+    /** Anahtarsız Vikipedi araması: sayfaların başlığı, adresi ve özeti. */
+    private fun vikipedi(soru: String, dil: String, adet: Int): List<Pair<Kaynak, String>> {
+        val c = URL("https://$dil.wikipedia.org/w/api.php?action=query&format=json&generator=search" +
+            "&gsrlimit=$adet&prop=extracts&exintro=1&explaintext=1&exchars=900&exlimit=max&gsrsearch=" +
             URLEncoder.encode(soru, "UTF-8")).openConnection() as HttpURLConnection
         return try {
             c.connectTimeout = 2000
-            c.readTimeout = 2000
-            c.setRequestProperty("User-Agent", "Yaver/1.5 (kisisel asistan)")
+            c.readTimeout = 3000
+            c.setRequestProperty("User-Agent", "Yaver/1.8 (kisisel asistan)")
             val sayfalar = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
                 .getJSONObject("query").getJSONObject("pages")
-            val sayfa = sayfalar.getJSONObject(sayfalar.keys().next())
-            val baslik = sayfa.getString("title")
-            Kaynak("Vikipedi: $baslik",
-                "https://tr.wikipedia.org/wiki/" + URLEncoder.encode(baslik.replace(' ', '_'), "UTF-8")) to
-                sayfa.optString("extract")
+            sayfalar.keys().asSequence().map { sayfalar.getJSONObject(it) }
+                .sortedBy { it.optInt("index") }
+                .map { sayfa ->
+                    val baslik = sayfa.getString("title")
+                    Kaynak("Vikipedi: $baslik",
+                        "https://$dil.wikipedia.org/wiki/" + URLEncoder.encode(baslik.replace(' ', '_'), "UTF-8")) to
+                        sayfa.optString("extract")
+                }.toList()
         } catch (e: Exception) {
-            null
+            emptyList()
         } finally {
             c.disconnect()
         }
@@ -247,9 +283,12 @@ class Beyin(private val ayar: SharedPreferences) {
         else -> hata.take(60)
     }
 
+    /** "Bilmiyorum", "erişimim yok" gibi kısa cevaplar geçersiz sayılır; sıradakine geçilir. */
     private fun bilmiyor(cevap: String): Boolean {
-        val c = cevap.replace('İ', 'i').replace('I', 'i').lowercase().filter { it.isLetter() }
-        return c.length < 30 && c.contains("bilmiyorum")
+        val c = cevap.replace('İ', 'i').replace('I', 'ı').lowercase(Locale("tr", "TR"))
+        return c.length < 220 && !c.trim().endsWith("?") && Regex(
+            "b[iı]lm[iı]yorum|bilgim (yok|bulunm)|bilgiye (sahip değil|ulaşamad)|bulamadım|erişimim (yok|bulunm)"
+        ).containsMatchIn(c)
     }
 
     private fun beklemede(ad: String) = (bekleyenler[ad] ?: 0L) > System.currentTimeMillis()
