@@ -126,7 +126,9 @@ class MainActivity : Activity() {
         ayarlar.addView(dugme("Telefon izinlerini ver") {
             requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
                 Manifest.permission.CALL_PHONE, Manifest.permission.READ_CALENDAR,
-                Manifest.permission.WRITE_CALENDAR), 3)
+                Manifest.permission.WRITE_CALENDAR,
+                if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
+                else Manifest.permission.READ_EXTERNAL_STORAGE), 3)
         })
         ayarlar.addView(dugme("Sesimi tanıt (ses kilidi)") {
             if (TulparServisi.durum == "Kapalı") {

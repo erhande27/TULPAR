@@ -1,6 +1,9 @@
 package com.tulpar.asistan
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ContentUris
+import android.os.Build
 import android.app.SearchManager
 import android.media.AudioManager
 import android.view.KeyEvent
@@ -51,8 +54,8 @@ class Komutlar(private val y: TulparServisi) {
             gorsel(s)
             return true
         }
-        if (gorselSozu && var_("paylaş", "gönder", "yolla")) {
-            y.de("Telefondaki fotoğrafları henüz paylaşamıyorum.")
+        if ((gorselSozu || var_("ekran görüntü")) && (var_("paylaş", "gönder", "yolla") || fiil("at"))) {
+            fotografGonder(s)
             return true
         }
         val muzikSozu = var_("müzik", "müziğ", "şarkı", "türkü")
@@ -120,6 +123,58 @@ class Komutlar(private val y: TulparServisi) {
         } catch (e: Exception) {
             y.de("Işığı kullanamadım.")
         }
+    }
+
+    private fun galeriIzni() =
+        if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
+        else Manifest.permission.READ_EXTERNAL_STORAGE
+
+    /** Son çekilen fotoğrafı (ya da son ekran görüntüsünü) WhatsApp'ta kişiye hazırlar. */
+    private fun fotografGonder(s: String) {
+        if (!izinli(Manifest.permission.READ_CONTACTS) || !izinli(galeriIzni())) return
+        val ekran = s.contains("ekran görüntü")
+        val ad = s.replace(Regex("(whatsapp|vatsap)('?[td][ea]n)?"), " ")
+            .replace(Regex("(?<!\\p{L})(ekran görüntü\\p{L}*|görsel\\p{L}*|resim\\p{L}*|resm\\p{L}+|fotoğraf\\p{L}*|" +
+                "en|son|çektiğim|galerideki|galeriden|paylaş\\p{L}*|gönder|yolla|at|bir|lütfen)(?!\\p{L})"), " ")
+            .replace(Regex("[.?!,]"), "").trim().replace(Regex("\\s+"), " ")
+        if (ad.isBlank()) {
+            y.sorCevap("Kime?") { fotografGonder("$s ${it.lowercase(tr)}") }
+            return
+        }
+        val kisi = tekKisi(ad) ?: return
+        val foto = sonFoto(ekran)
+        if (foto == null) {
+            y.de(if (ekran) "Ekran görüntüsü bulamadım." else "Fotoğraf bulamadım.")
+            return
+        }
+        var no = kisi.numara.filter { it.isDigit() }
+        if (no.length == 11 && no.startsWith("0")) no = "9$no" else if (no.length == 10) no = "90$no"
+        val niyet = Intent(Intent.ACTION_SEND)
+            .setType("image/*")
+            .putExtra(Intent.EXTRA_STREAM, foto)
+            .putExtra("jid", "$no@s.whatsapp.net")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        niyet.clipData = ClipData.newRawUri("foto", foto)
+        for (paket in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            try {
+                y.startActivity(niyet.setPackage(paket))
+                y.de("${kisi.ad} için hazırladım. Kontrol edip gönder tuşuna sen bas.")
+                return
+            } catch (e: Exception) {
+                // Bu WhatsApp sürümü yok; diğerini dene.
+            }
+        }
+        y.de("WhatsApp'ı açamadım.")
+    }
+
+    private fun sonFoto(ekran: Boolean): Uri? {
+        val adres = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val sirala = "${MediaStore.Images.Media.DATE_ADDED} DESC"
+        fun ilk(kosul: String?): Uri? = y.contentResolver.query(
+            adres, arrayOf(MediaStore.Images.Media._ID), kosul, null, sirala
+        )?.use { if (it.moveToFirst()) ContentUris.withAppendedId(adres, it.getLong(0)) else null }
+        val klasor = "bucket_display_name"
+        return if (ekran) ilk("$klasor='Screenshots'") else ilk("$klasor='Camera'") ?: ilk(null)
     }
 
     /** İstenen görselleri Google Görseller'de açar. */
