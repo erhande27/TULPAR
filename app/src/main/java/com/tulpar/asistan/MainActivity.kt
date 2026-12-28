@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private var tts: TextToSpeech? = null
     private lateinit var cevapKutusu: LinearLayout
     private var gosterilen: Yanit? = null
+    private lateinit var menu: FrameLayout
 
     private val zaman = Handler(Looper.getMainLooper())
     private val yenile = object : Runnable {
@@ -178,6 +179,18 @@ class MainActivity : Activity() {
                 Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 2)
         })
 
+        ayarlar.addView(Switch(this).apply {
+            text = "Masaya 3 kez tıklayınca dinle"
+            setTextColor(yazi)
+            isChecked = ayar.getBoolean("vurus", false)
+            setOnCheckedChangeListener { _, acik ->
+                ayar.edit().putBoolean("vurus", acik).apply()
+                if (TulparServisi.durum != "Kapalı") {
+                    startService(Intent(this@MainActivity, TulparServisi::class.java).setAction("VURUS"))
+                }
+            }
+        })
+
         val ayarDugmesi = dugme("⚙  Ayarlar") {
             ayarlar.visibility = if (ayarlar.visibility == View.GONE) View.VISIBLE else View.GONE
         }
@@ -188,7 +201,7 @@ class MainActivity : Activity() {
             setPadding(dp(24), dp(56), dp(24), dp(32))
         }
         kutu.addView(halka, LinearLayout.LayoutParams(dp(280), dp(280)))
-        listOf(durumYazisi, canli, cevapKutusu, ipucu, durdur, ayarDugmesi, ayarlar).forEach {
+        listOf(durumYazisi, canli, cevapKutusu, ipucu).forEach {
             val yer = LinearLayout.LayoutParams(-1, -2)
             yer.topMargin = dp(16)
             kutu.addView(it, yer)
@@ -197,9 +210,38 @@ class MainActivity : Activity() {
             isFillViewport = true
             addView(kutu)
         }
+        // Sol menü: üç çizgiye dokununca açılır.
+        val icerik = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(48), dp(16), dp(32))
+        }
+        val sohbet = dugme("💬  Yazışma") { startActivity(Intent(this, SohbetActivity::class.java)) }
+        listOf(sohbet, durdur, ayarDugmesi, ayarlar).forEach {
+            icerik.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        }
+        menu = FrameLayout(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#AA000000"))
+            setOnClickListener { visibility = View.GONE }
+            addView(ScrollView(context).apply {
+                isFillViewport = true
+                isClickable = true
+                setBackgroundColor(Color.parseColor("#0F0A24"))
+                addView(icerik)
+            }, FrameLayout.LayoutParams((resources.displayMetrics.widthPixels * 0.86).toInt(), -1))
+        }
+        val cizgiler = dugme("☰") { menu.visibility = View.VISIBLE }.apply {
+            contentDescription = "Menü"
+            textSize = 22f
+        }
         setContentView(FrameLayout(this).apply {
             addView(Gokyuzu(this@MainActivity))
             addView(kaydir)
+            addView(cizgiler, FrameLayout.LayoutParams(dp(56), dp(48)).apply {
+                leftMargin = dp(12)
+                topMargin = dp(36)
+            })
+            addView(menu)
         })
 
         tts = TextToSpeech(this) { }
@@ -318,6 +360,12 @@ class MainActivity : Activity() {
         if (kod != 1) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) baslat()
         else durumYazisi.text = "Mikrofon izni olmadan seni duyamam."
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (menu.visibility == View.VISIBLE) menu.visibility = View.GONE
+        else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     override fun onResume() {

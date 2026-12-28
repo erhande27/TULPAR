@@ -49,6 +49,15 @@ class Komutlar(private val y: TulparServisi) {
             y.yabanciDinle(dil, diller.getValue(dil))
             return true
         }
+        if (Regex("ne dinliyorum|bu (şarkı|müzik|parça)\\p{L}* (ne|hangi|kim)|hangi şarkı|şarkıyı (bul|tanı)|çalan (ne|şarkı)")
+                .containsMatchIn(s)) {
+            sarkiTani()
+            return true
+        }
+        if (Regex("(sohbet|yazışma)\\p{L}*( ekranı\\p{L}*)? aç").containsMatchIn(s)) {
+            ac(Intent(y, SohbetActivity::class.java), "Yazışma ekranını açıyorum.")
+            return true
+        }
         if (gunlukKomut(s, soz)) return true
         val gorselSozu = var_("görsel", "resim", "resm", "fotoğraf")
         val gosterIstegi = Regex("(?<!\\p{L})(göster|gösterir misin|bul|bulur musun|getir)(?!\\p{L})").containsMatchIn(s)
@@ -254,6 +263,26 @@ class Komutlar(private val y: TulparServisi) {
         )?.use { if (it.moveToFirst()) ContentUris.withAppendedId(adres, it.getLong(0)) else null }
         val klasor = "bucket_display_name"
         return if (ekran) ilk("$klasor='Screenshots'") else ilk("$klasor='Camera'") ?: ilk(null)
+    }
+
+    /** Çalan şarkıyı Google'ın (olmazsa Shazam'ın) tanıma ekranına buldurur. */
+    private fun sarkiTani() {
+        val niyetler = listOf(
+            Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH")
+                .setPackage("com.google.android.googlequicksearchbox"),
+            Intent("com.shazam.android.intent.actions.START_TAGGING").setPackage("com.shazam.android")
+        )
+        for (niyet in niyetler) {
+            try {
+                y.startActivity(niyet.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                // Konuşmadan çekil ki şarkı duyulsun.
+                y.mikrofonuBirak(20000)
+                return
+            } catch (e: Exception) {
+                // Bu uygulama yok; sıradakini dene.
+            }
+        }
+        y.de("Şarkı tanıma uygulaması bulamadım. Shazam kurarsan bulabilirim.")
     }
 
     /** İstenen görselleri Google Görseller'de açar. */

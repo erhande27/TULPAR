@@ -82,6 +82,27 @@ class TulparServisi : Service(), UyandirmaDinleyici {
         }
     }
     private val komutlar by lazy { Komutlar(this) }
+    private val vurus by lazy { Vurus(this) { vurusGeldi() } }
+
+    /** Masaya üç tık: ses çıkarmadan, yalnızca titreşimle komut dinlemeye geçer. */
+    private fun vurusGeldi() {
+        val bostayim = uyandirma != null && !konusuyor && !onayModu && !komutModu && tanitim == null
+        if (kapandi || !bostayim) return
+        sus()
+        soruAcik = false
+        bekleyenCevap = null
+        dil = null
+        komutDinle()
+    }
+
+    /** Başka bir uygulama mikrofonu kullanacaksa bir süre çekilir. */
+    fun mikrofonuBirak(ms: Long) {
+        uyandirmayiKapat()
+        ana.removeCallbacks(yenidenBekle)
+        ana.postDelayed(yenidenBekle, ms)
+        guncelle("Şarkı aranıyor...")
+        titre()
+    }
     private val kayitci by lazy { Kayit(this) }
     private var bekleyenCevap: ((String) -> Unit)? = null
     private var bekleyenIs: (() -> Unit)? = null
@@ -223,6 +244,7 @@ class TulparServisi : Service(), UyandirmaDinleyici {
                     guncelle("Kayıt sürüyor. Bitirmek için küreye dokun.")
                 } else de("Kayıt başlatamadım.")
             }
+            kimlik == "bekleme" -> {}
             else -> bekle()
         }
     }
@@ -267,6 +289,8 @@ class TulparServisi : Service(), UyandirmaDinleyici {
         }
         if (model == null && !yukleniyor) {
             hazirla()
+        } else if (intent?.action == "VURUS") {
+            vurus.ayarla(ayarlar().getBoolean("vurus", false))
         } else if (intent?.action == "ONAY") {
             onayla()
         } else if (intent?.action == "IPTAL") {
@@ -334,6 +358,7 @@ class TulparServisi : Service(), UyandirmaDinleyici {
                         if (!kapandi) {
                             sesModeli = kimlik
                             model = m
+                            vurus.ayarla(ayarlar().getBoolean("vurus", false))
                             bekle()
                         }
                     }
@@ -622,6 +647,7 @@ class TulparServisi : Service(), UyandirmaDinleyici {
             soyle("Pil yüzde $yuzde.", hizli = true)
             return
         }
+        if (Beyin.zorMu(soz) && internetVar()) return ortakDusun(soz)
         val rehber = Rehber.bul(s)
         val cevrimici = internetVar()
         guncelle("Düşünüyorum...")
@@ -639,6 +665,27 @@ class TulparServisi : Service(), UyandirmaDinleyici {
                 }
                 ?: Yanit("Şu an yapay zekâya ulaşamıyorum ve bu konuda telefonda kayıtlı bilgim yok.", "")
             ana.post { if (!kapandi && no == islemNo) yanitla(cevap) }
+        }
+    }
+
+    /** Zor soru ya da kod: hepsi birlikte düşünür, cevap yazışma ekranına da yazılır. */
+    private fun ortakDusun(soz: String) {
+        val beyin = Beyin(ayarlar())
+        val gecmis = Sohbet.gecmis()
+        val mesaj = Sohbet.ekle(soz)
+        soyle("Bunu birlikte düşünelim, biraz sürebilir.", "bekleme", hizli = true)
+        val no = ++islemNo
+        thread {
+            val yanit = beyin.konus(gecmis, soz, true) ?: Yanit("Şu an yapay zekâlara ulaşamadım.", "")
+            mesaj.yanit = yanit
+            Sohbet.haberVer()
+            ana.post {
+                if (kapandi || no != islemNo) return@post
+                val uzun = yanit.metin.contains("```") || yanit.metin.length > 900
+                sonCevap = if (uzun) Yanit("Cevabı yazışma ekranına yazdım. Menüden Yazışma'yı aç.", yanit.dayanak)
+                    else yanit
+                soyle(sonCevap!!.metin, hizli = true)
+            }
         }
     }
 
@@ -773,6 +820,7 @@ class TulparServisi : Service(), UyandirmaDinleyici {
         ana.removeCallbacks(kayitSonu)
         ana.removeCallbacks(onaySuresi)
         kayitci.bitir()
+        vurus.ayarla(false)
         uyandirmayiKapat()
         komut?.destroy()
         if (::tts.isInitialized) tts.shutdown()

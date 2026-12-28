@@ -25,6 +25,13 @@ data class Yanit(val metin: String, val dayanak: String, val kaynaklar: List<Kay
 class Beyin(private val ayar: SharedPreferences) {
 
     companion object {
+        private val ZOR = Regex("derin düşün|kafa yor|aranızda|tartış|analiz|karşılaştır|strateji|" +
+            "plan (yap|çıkar|hazırla)|fikir (ver|üret)|nasıl (çözerim|yapabilirim|başlarım)|sence|avantaj|" +
+            "(?<!\\p{L})kod\\p{L}* .*yaz|(?<!\\p{L})kod yaz|programla")
+
+        /** Birden çok yapay zekânın birlikte düşünmesine değer soru mu? */
+        fun zorMu(soru: String) = soru.length > 160 || ZOR.containsMatchIn(soru.lowercase(Locale("tr", "TR")))
+
         const val BILGI_YOK = "Konuyu araştırdım ancak bilgiye ulaşamadım."
         /** Kotası biten ya da anahtarı reddedilen sağlayıcı bir süre kenarda bekler. */
         private val bekleyenler = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -102,6 +109,76 @@ class Beyin(private val ayar: SharedPreferences) {
                 "https://www.google.com/search?q=" + URLEncoder.encode(soru, "UTF-8"))))
     }
 
+    /** Yazışma ekranı ve zor sorular: uzun cevap, kod, fikir. */
+    fun konus(gecmisim: List<Pair<String, String>>, soru: String, derin: Boolean): Yanit? {
+        val s = soru.lowercase(Locale("tr", "TR"))
+        if (ARASTIR.containsMatchIn(s) && !s.contains("kod")) {
+            (arastir(soru, gecmisim) ?: webdenBul(soru, gecmisim))?.let { return it }
+        }
+        val kural = "Adın Yaver; bilgili bir yapay zekâ yardımcısısın. Kullanıcının dilinde, gerektiği kadar " +
+            "ayrıntılı cevap ver. Kod istenirse eksiksiz kodu ``` blokları içinde yaz ve nasıl çalıştırılacağını " +
+            "kısaca anlat. Fikir istenirse seçenekleri, artı eksilerini ve önerini söyle. Uydurma; emin " +
+            "olmadığını belirt. Kod çalıştıramaz, dosya oluşturamazsın. Bugün " +
+            SimpleDateFormat("d MMMM yyyy", Locale("tr", "TR")).format(Date()) + "."
+        val istenen = mesajlar(kural, gecmisim, soru)
+        if (derin) ortakAkil(soru, istenen)?.let { return it }
+        val sonuc = yarisma(istenen, 45000) ?: return null
+        sonuc.second?.let { return Yanit(it, "Kaynak yok: ${sonuc.first} kendi bilgisiyle cevapladı") }
+        return arastir(soru, gecmisim) ?: webdenBul(soru, gecmisim) ?: Yanit(BILGI_YOK, "")
+    }
+
+    /**
+     * Hepsi aynı anda taslak yazar; ilk taslaktan sonra gecikenler en fazla 12 saniye beklenir.
+     * Sonra biri taslakları karşılaştırıp tek cevap yazar.
+     */
+    private fun ortakAkil(soru: String, istenen: JSONArray): Yanit? {
+        val hazir = SAGLAYICILAR.mapNotNull { s ->
+            val key = ayar.getString(s.anahtar, "") ?: ""
+            if (key.isBlank() || beklemede(s.ad)) null else s to key
+        }
+        if (hazir.isEmpty()) return null
+        val havuz = Executors.newCachedThreadPool()
+        val taslaklar = mutableListOf<Pair<String, String>>()
+        try {
+            val yaris = ExecutorCompletionService<Pair<String, String>>(havuz)
+            for ((s, key) in hazir) yaris.submit(Callable { s.ad to istek(s, key, istenen, 45000) })
+            var son = System.currentTimeMillis() + 45000
+            var kalan = hazir.size
+            while (kalan > 0 && taslaklar.size < 3) {
+                val is_ = yaris.poll(son - System.currentTimeMillis(), TimeUnit.MILLISECONDS) ?: break
+                kalan--
+                try {
+                    val t = is_.get()
+                    if (bilmiyor(t.second)) continue
+                    if (taslaklar.isEmpty()) son = minOf(son, System.currentTimeMillis() + 12000)
+                    taslaklar.add(t)
+                } catch (e: Exception) {
+                    // Bu düştü; diğerleri devam ediyor.
+                }
+            }
+        } finally {
+            havuz.shutdownNow()
+        }
+        if (taslaklar.isEmpty()) return null
+        val adlar = taslaklar.joinToString(", ") { it.first }
+        if (taslaklar.size > 1) {
+            val istem = "Soru: $soru\n\nAşağıda aynı soruya yazılmış taslaklar var. Hataları ve çelişkileri " +
+                "ayıkla, en doğru ve eksiksiz tek cevabı Türkçe yaz. Kod varsa ``` içinde tam ver. " +
+                "Taslaklardan söz etme. Uyuşmadıkları önemli bir nokta varsa emin olunmadığını belirt.\n\n" +
+                taslaklar.mapIndexed { i, t -> "TASLAK ${i + 1}:\n${t.second.take(3500)}" }.joinToString("\n\n")
+            val dizi = mesajlar("Adın Yaver. Dikkatli bir denetçisin.", emptyList(), istem)
+            for ((s, key) in hazir.sortedBy { if (it.first.ad == "Groq") 0 else 1 }) {
+                try {
+                    return Yanit(istek(s, key, dizi, 45000),
+                        "Ortak akıl: $adlar düşündü, ${s.ad} son halini yazdı. Kaynak yok, yanılabilir")
+                } catch (e: Exception) {
+                    // Sıradaki toparlasın.
+                }
+            }
+        }
+        return Yanit(taslaklar[0].second, "Kaynak yok: yalnızca ${taslaklar[0].first} cevabı kullanıldı")
+    }
+
     private fun yaristir(soru: String, gecmisim: List<Pair<String, String>>): Yanit? {
         val havuz = Executors.newSingleThreadExecutor()
         // Ansiklopedi özeti varsa yapay zekâlara yardımcı olur; hem bilgi hem gerçek bağlantı verir.
@@ -124,7 +201,7 @@ class Beyin(private val ayar: SharedPreferences) {
     }
 
     /** İlk bilen kazanır. Ulaşılan herkes bilmiyorsa metin null; kimseye ulaşılamazsa sonuç null. */
-    private fun yarisma(istenen: JSONArray): Pair<String, String?>? {
+    private fun yarisma(istenen: JSONArray, sure: Int = 12000): Pair<String, String?>? {
         var bilmeyenVar = false
         val havuz = Executors.newCachedThreadPool()
         try {
@@ -134,7 +211,7 @@ class Beyin(private val ayar: SharedPreferences) {
                 for (s in dalga) {
                     val key = ayar.getString(s.anahtar, "") ?: ""
                     if (key.isBlank() || beklemede(s.ad)) continue
-                    yaris.submit(Callable { s.ad to istek(s, key, istenen) })
+                    yaris.submit(Callable { s.ad to istek(s, key, istenen, sure) })
                     sayi++
                 }
                 repeat(sayi) {
@@ -349,11 +426,11 @@ class Beyin(private val ayar: SharedPreferences) {
         return dizi.put(mesaj("user", soru))
     }
 
-    private fun istek(s: Saglayici, key: String, mesajlar: JSONArray): String {
+    private fun istek(s: Saglayici, key: String, mesajlar: JSONArray, sure: Int = 12000): String {
         val govde = JSONObject().put("model", s.model).put("messages", mesajlar)
         // Kısa düşünme: sesli cevapta hız önemli.
         if (s.ad == "Gemini" || s.ad == "Groq") govde.put("reasoning_effort", "low")
-        val cevap = gonder(s.ad, s.adres, key, govde, 12000)
+        val cevap = gonder(s.ad, s.adres, key, govde, sure)
         if (cevap.isNull("content")) throw RuntimeException("Boş cevap")
         return cevap.getString("content").ifBlank { throw RuntimeException("Boş cevap") }
     }
