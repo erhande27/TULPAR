@@ -92,10 +92,19 @@ class MainActivity : Activity() {
                 setHintTextColor(soluk)
             }
         }
+        val aramaKutusu = EditText(this).apply {
+            hint = "Tavily arama anahtarı (isteğe bağlı)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(ayar.getString("tavily", ""))
+            setTextColor(yazi)
+            setHintTextColor(soluk)
+        }
         alanlar.forEach { ayarlar.addView(it.second) }
+        ayarlar.addView(aramaKutusu)
         ayarlar.addView(dugme("Anahtarları kaydet") {
             val d = ayar.edit()
             alanlar.forEach { (ad, kutu) -> d.putString(ad, kutu.text.toString().trim()) }
+            d.putString("tavily", aramaKutusu.text.toString().trim())
             d.apply()
             ayarlar.visibility = View.GONE
         })

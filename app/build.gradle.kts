@@ -10,8 +10,8 @@ android {
         applicationId = "com.tulpar.asistan"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.8"
+        versionCode = 19
+        versionName = "1.9"
     }
     signingConfigs {
         getByName("debug") {
