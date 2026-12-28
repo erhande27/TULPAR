@@ -41,6 +41,8 @@ class MainActivity : Activity() {
     private lateinit var durumYazisi: TextView
     private lateinit var canli: TextView
     private var tts: TextToSpeech? = null
+    private lateinit var cevapKutusu: LinearLayout
+    private var gosterilen: Yanit? = null
 
     private val zaman = Handler(Looper.getMainLooper())
     private val yenile = object : Runnable {
@@ -49,6 +51,7 @@ class MainActivity : Activity() {
             durumYazisi.text = TulparServisi.durum
             halka.acik = acik
             canli.text = if (TulparServisi.duyulan.isBlank()) "" else "Duyduğum: ${TulparServisi.duyulan}"
+            cevabiGoster()
             zaman.postDelayed(this, 500)
         }
     }
@@ -68,6 +71,7 @@ class MainActivity : Activity() {
         }
         durumYazisi = metin(18f, yazi)
         canli = metin(15f, altin)
+        cevapKutusu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val ipucu = metin(14f, soluk).apply {
             text = "Küreye dokun: aç ya da hemen dinlet. Sesle: \"Yaver\""
         }
@@ -79,7 +83,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        val alanlar = Beyin.SAGLAYICILAR.map { s ->
+        val alanlar = Beyin.SAGLAYICILAR.distinctBy { it.anahtar }.map { s ->
             s.anahtar to EditText(this).apply {
                 hint = "${s.ad} API anahtarı"
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -95,6 +99,21 @@ class MainActivity : Activity() {
             d.apply()
             ayarlar.visibility = View.GONE
         })
+        val sonuc = metin(14f, yazi)
+        ayarlar.addView(dugme("Bağlantıları test et") {
+            sonuc.text = "Deneniyor, bir dakika sürebilir..."
+            val beyin = Beyin(ayar)
+            thread {
+                val rapor = beyin.sina()
+                runOnUiThread { sonuc.text = rapor }
+            }
+        })
+        ayarlar.addView(sonuc)
+        ayarlar.addView(dugme("Arka planda kapanmasın (pil ayarı)") {
+            Toast.makeText(this, "Pil tasarrufunda \"Kısıtlama yok\" seç, Otomatik başlatmayı aç.",
+                Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        })
         ayarlar.addView(dugme("Telefon izinlerini ver") {
             requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
                 Manifest.permission.CALL_PHONE, Manifest.permission.READ_CALENDAR,
@@ -108,15 +127,17 @@ class MainActivity : Activity() {
             }
         })
         ayarlar.addView(dugme("Ses kilidini kaldır") {
-            ayar.edit().remove("sesizi_yaver").apply()
+            ayar.edit().remove("sesizi_yaver").remove("sinir").remove("sinir_oto").apply()
             Toast.makeText(this, "Ses kilidi kaldırıldı.", Toast.LENGTH_SHORT).show()
         })
-        val duzeyler = listOf(0.75f to "Gevşek", 0.6f to "Normal", 0.45f to "Sıkı")
-        fun duzeyAdi() = "Ses kilidi: " + (duzeyler.firstOrNull { it.first == ayar.getFloat("sinir", 0.6f) }?.second ?: "Normal")
+        val duzeyler = listOf<Float?>(null, 0.8f, 0.5f)
+        fun secili() = if (ayar.contains("sinir")) ayar.getFloat("sinir", 0.65f) else null
+        fun duzeyAdi() = "Ses kilidi ayarı: " +
+            when (secili()) { null -> "Otomatik"; 0.8f -> "Gevşek"; else -> "Sıkı" }
         lateinit var hassasiyet: Button
         hassasiyet = dugme(duzeyAdi()) {
-            val i = duzeyler.indexOfFirst { it.first == ayar.getFloat("sinir", 0.6f) }
-            ayar.edit().putFloat("sinir", duzeyler[(i + 1) % duzeyler.size].first).apply()
+            val yeni = duzeyler[(duzeyler.indexOf(secili()) + 1) % duzeyler.size]
+            if (yeni == null) ayar.edit().remove("sinir").apply() else ayar.edit().putFloat("sinir", yeni).apply()
             hassasiyet.text = duzeyAdi()
         }
         ayarlar.addView(hassasiyet)
@@ -156,7 +177,7 @@ class MainActivity : Activity() {
             setPadding(dp(24), dp(56), dp(24), dp(32))
         }
         kutu.addView(halka, LinearLayout.LayoutParams(dp(280), dp(280)))
-        listOf(durumYazisi, canli, ipucu, durdur, ayarDugmesi, ayarlar).forEach {
+        listOf(durumYazisi, canli, cevapKutusu, ipucu, durdur, ayarDugmesi, ayarlar).forEach {
             val yer = LinearLayout.LayoutParams(-1, -2)
             yer.topMargin = dp(16)
             kutu.addView(it, yer)
@@ -171,6 +192,36 @@ class MainActivity : Activity() {
         })
 
         tts = TextToSpeech(this) { }
+    }
+
+    /** Son cevabı, altında küçük yazıyla dayanağı ve dokunulabilir kaynaklarıyla gösterir. */
+    private fun cevabiGoster() {
+        val y = TulparServisi.sonCevap
+        if (y === gosterilen) return
+        gosterilen = y
+        cevapKutusu.removeAllViews()
+        if (y == null) return
+        cevapKutusu.addView(metin(15f, yazi).apply {
+            text = y.metin
+            setTextIsSelectable(true)
+        })
+        if (y.dayanak.isNotBlank()) cevapKutusu.addView(metin(12f, soluk).apply {
+            text = y.dayanak
+            setPadding(0, dp(8), 0, 0)
+        })
+        y.kaynaklar.forEach { k ->
+            cevapKutusu.addView(metin(12f, altin).apply {
+                text = "🔗 ${k.baslik.take(70)}"
+                setPadding(0, dp(8), 0, 0)
+                setOnClickListener {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(k.adres)))
+                    } catch (e: Exception) {
+                        Toast.makeText(this@MainActivity, "Bağlantı açılamadı.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
+        }
     }
 
     private fun dp(d: Int) = (d * resources.displayMetrics.density).toInt()

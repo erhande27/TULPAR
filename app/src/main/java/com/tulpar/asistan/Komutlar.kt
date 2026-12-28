@@ -32,7 +32,10 @@ class Komutlar(private val y: TulparServisi) {
     /** Komut tanındıysa true döner. */
     fun dene(soz: String): Boolean {
         val s = soz.lowercase(tr).replace('’', '\'').trim()
-        fun var_(vararg k: String) = k.any { s.contains(it) }
+        // Kelime başından eşleşir: "kaç" içindeki "aç" komut sayılmaz.
+        fun var_(vararg k: String) = k.any { Regex("(?<!\\p{L})" + Regex.escape(it.trim())).containsMatchIn(s) }
+        // Fiiller tam kelime olmalı: "açıkla" ya da "yakın" ışığı yakmasın.
+        fun fiil(vararg k: String) = k.any { Regex("(?<!\\p{L})$it(ar mısın|ır mısın|sana|sene|ın|in)?(?!\\p{L})").containsMatchIn(s) }
 
         val dil = diller.keys.firstOrNull { s.contains(it) }
         if (dil != null && (var_("dinle") || s.contains("${dil}den") || s.contains("${dil}dan"))) {
@@ -40,22 +43,22 @@ class Komutlar(private val y: TulparServisi) {
             return true
         }
         when {
-            var_("ışığı", "ışık", "fener") && var_("yak", "aç") -> isik(true)
-            var_("ışığı", "ışık", "fener") && var_("söndür", "kapat") -> isik(false)
-            var_("kamera") && var_("aç") -> ac(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Kamerayı açıyorum.")
-            var_("hesap makine") && var_("aç") ->
+            var_("ışığı", "ışık", "fener") && fiil("yak", "aç") -> isik(true)
+            var_("ışığı", "ışık", "fener") && fiil("söndür", "kapat") -> isik(false)
+            var_("kamera") && fiil("aç") -> ac(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Kamerayı açıyorum.")
+            var_("hesap makine") && fiil("aç") ->
                 ac(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR), "Hesap makinesini açıyorum.")
             var_("ses kayd") -> {
                 val dk = Regex("(\\d+) dakika").find(Sayilar.cevir(s))?.groupValues?.get(1)?.toIntOrNull() ?: 1
                 y.kayit(dk.coerceIn(1, 30))
             }
             var_("rota", "yol tarifi", "navigasyon") -> rota(s)
-            var_("konum") && var_("aç", "kapat") ->
+            var_("konum") && fiil("aç", "kapat") ->
                 ac(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS), "Konumu ben değiştiremem, ayarını açıyorum.")
             var_("toplu") && var_("sms", "mesaj") -> topluSms()
             var_("whatsapp", "vatsap") -> mesaj(s, soz, true)
-            var_("sms", "mesaj") && var_("yaz", "gönder", "yolla", " at") -> mesaj(s, soz, false)
-            var_("mail", "e-posta", "eposta") -> y.de("E-postalarını henüz okuyamıyorum. Bu sonraki adım.")
+            var_("sms", "mesaj") && (var_("yaz", "gönder", "yolla") || fiil("at")) -> mesaj(s, soz, false)
+            var_("mail", "gmail", "e-posta", "eposta") -> y.de("E-postalarını henüz okuyamıyorum. Bu sonraki adım.")
             var_("doğum günü") && var_("ekle", "kaydet", "takvim") -> takvim(s, true)
             var_("toplantı", "takvim") && var_("ekle", "düzenle", "oluştur", "kaydet", "ayarla") -> takvim(s, false)
             s.endsWith(" ara") -> return ara(s.removeSuffix(" ara"))
@@ -96,6 +99,7 @@ class Komutlar(private val y: TulparServisi) {
         // "ankara'ya rota oluştur" -> "ankara"
         var yer = s.substringBefore(" rota").substringBefore(" yol tarifi").substringBefore(" navigasyon")
         if (yer == s) yer = ""
+        yer = yer.replace(Regex("^konumu? aç(ıp| ve)? "), "")
         yer = yer.replace(Regex("'y?[ea]$"), "").replace(Regex("(?<=[aeıioöuü])y[ea]$"), "").trim()
         if (yer.isBlank()) {
             y.sorCevap("Nereye?") { rota("$it rota") }
