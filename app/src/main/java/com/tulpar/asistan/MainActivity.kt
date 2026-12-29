@@ -215,7 +215,7 @@ class MainActivity : Activity() {
         // Sol menü: üç çizgiye dokununca açılır.
         val icerik = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(48), dp(16), dp(32))
+            setPadding(dp(16), dp(96), dp(16), dp(32))
         }
         val sohbet = dugme("💬  Yazışma") { startActivity(Intent(this, SohbetActivity::class.java)) }
         val ben = dugme("👤  Ben ve ailem") { profilAc() }
@@ -281,7 +281,8 @@ class MainActivity : Activity() {
             .setPositiveButton("Rota aç") { _, _ ->
                 val adres = kutu.text.toString().trim()
                 if (adres.isNotEmpty()) {
-                    Toast.makeText(this, Almanya.rotaAc(this, adres), Toast.LENGTH_LONG).show()
+                    AlertDialog.Builder(this).setMessage(Almanya.rotaAc(this, adres))
+                        .setPositiveButton("Tamam", null).show()
                 }
             }
             .setNegativeButton("Vazgeç", null)
