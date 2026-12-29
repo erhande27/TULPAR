@@ -18,6 +18,8 @@
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
@@ -45,6 +47,7 @@
             android:windowSoftInputMode="adjustResize" />
         <service android:name=".TulparServisi" android:exported="false"
             android:foregroundServiceType="microphone|location" />
+        <receiver android:name=".MolaAlici" android:exported="false" />
         <activity android:name=".OnayActivity" android:exported="false" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.DeviceDefault.Dialog" />
     </application>

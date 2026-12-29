@@ -37,6 +37,27 @@ class Almanya(private val y: TulparServisi) {
             "Teşekkür ederim, hoşça kalın." to "Vielen Dank. Auf Wiedersehen."
         )
 
+        /** Günlük ders: her yeni günde sıradaki beş cümle. */
+        val DERSLER = listOf(
+            "Günaydın." to "Guten Morgen.", "İyi günler." to "Guten Tag.",
+            "Lütfen." to "Bitte.", "Teşekkür ederim." to "Danke schön.", "Anlamadım." to "Ich habe das nicht verstanden.",
+            "Tekrar eder misiniz?" to "Können Sie das bitte wiederholen?", "Adım ..." to "Ich heiße ...",
+            "Türkiye'den geliyorum." to "Ich komme aus der Türkei.", "Biraz Almanca öğreniyorum." to "Ich lerne ein bisschen Deutsch.",
+            "Yardım eder misiniz?" to "Können Sie mir bitte helfen?",
+            "Teslimat getirdim." to "Ich habe eine Lieferung.", "Yük almaya geldim." to "Ich komme zum Laden.",
+            "Referans numaram bu." to "Das ist meine Referenznummer.", "Nereye kayıt yaptıracağım?" to "Wo muss ich mich anmelden?",
+            "Ne kadar beklemem gerekiyor?" to "Wie lange muss ich warten?",
+            "Rampa kaçta boş olur?" to "Wann ist die Rampe frei?", "Burada imzalar mısınız?" to "Unterschreiben Sie bitte hier.",
+            "Mal eksik." to "Es fehlt Ware.", "Mal hasarlı." to "Die Ware ist beschädigt.",
+            "Tuvalet nerede?" to "Wo ist die Toilette?",
+            "Duş var mı?" to "Gibt es hier eine Dusche?", "Depoyu doldurun." to "Bitte volltanken.",
+            "Kartla ödeyebilir miyim?" to "Kann ich mit Karte zahlen?", "Fiş alabilir miyim?" to "Kann ich eine Quittung bekommen?",
+            "Lastiğim patladı." to "Ich habe einen Platten.",
+            "Motor çalışmıyor." to "Der Motor springt nicht an.", "Mola vermem gerekiyor." to "Ich muss eine Pause machen.",
+            "Sürüş sürem doldu." to "Meine Lenkzeit ist um.", "Yol kapalı mı?" to "Ist die Straße gesperrt?",
+            "Randevu almak istiyorum." to "Ich möchte einen Termin vereinbaren."
+        )
+
         private val YERLER = listOf(
             "tır park|tir park|otopark|park yeri|dinlenme" to ("LKW Parkplatz Autohof" to "tır park yerlerini"),
             "benzin|mazot|akaryakıt" to ("LKW Tankstelle" to "akaryakıt istasyonlarını"),
@@ -89,6 +110,28 @@ class Almanya(private val y: TulparServisi) {
 
     fun dene(s: String): Boolean {
         fun gecer(k: String) = Regex(k).containsMatchIn(s)
+        // Mesaj ve not içine yazılan sözler komut sayılmaz.
+        if (gecer("(?<!\\p{L})(mesaj|sms|whatsapp|vatsap|not al|not et)")) return false
+        fun tam(k: String) = Regex("^(yaver[, ]+)?($k)[.!?]?$").matches(s)
+        val mola = when {
+            tam("sürüşe (başladım|başlıyorum|başla)|yola (çıktım|çıkıyorum)|sürüşü başlat") -> Mola.basla(y)
+            tam("mola(ya)? (veriyorum|verdim|çıktım|çıkıyorum|başlat)|moladayım") -> Mola.mola(y)
+            tam("sürüş (durumu|sürem|süresi)( ne( kadar)?)?|ne kadar sürdüm|molaya ne kadar( kaldı| var)?") -> Mola.durum(y)
+            tam("sürüşü bitir(dim)?|günü bitirdim|mesai(m)? bitti|mola sayacını sıfırla") -> Mola.bitir(y)
+            else -> null
+        }
+        if (mola != null) {
+            y.de(mola)
+            return true
+        }
+        if (gecer("almanca (ders|öğret|çalış)")) {
+            ekranAc("ders", "Bugünün Almanca cümlelerini açıyorum. Dokun, dinle ve tekrar et.")
+            return true
+        }
+        if (gecer("(iğne|enbrel)\\p{L}* (hatırlat|alarm)")) {
+            ekranAc("igne", "İğne günlerini ve saatini seç.")
+            return true
+        }
         if (s.length < 45 && gecer("(?<!\\p{L})(imdat|acil durum|acil yardım|kaza yaptım|kaza geçirdim)") &&
             !gecer("nasıl|nedir|ne yapılır|numara")
         ) {
@@ -100,9 +143,7 @@ class Almanya(private val y: TulparServisi) {
             return true
         }
         if (gecer("almanca (kart|kalıp|cümle)|acil almanca")) {
-            baslat(Intent(y, MainActivity::class.java).putExtra("almanca", true)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                "Almanca cümleleri açıyorum. Birine dokun, ben okuyayım.")
+            ekranAc("almanca", "Almanca cümleleri açıyorum. Birine dokun, ben okuyayım.")
             return true
         }
         if (gecer("(?<!\\p{L})(depoya|işe|iş yerine|şirkete)(?!\\p{L}).*(rota|götür|yol tarifi|navigasyon)")) {
@@ -120,6 +161,10 @@ class Almanya(private val y: TulparServisi) {
         }
         return false
     }
+
+    private fun ekranAc(hangi: String, onay: String) = baslat(
+        Intent(y, MainActivity::class.java).putExtra(hangi, true)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), onay)
 
     private fun baslat(n: Intent, onay: String) {
         try {

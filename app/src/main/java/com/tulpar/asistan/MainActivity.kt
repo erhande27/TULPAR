@@ -18,6 +18,8 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.app.AlertDialog
+import android.app.TimePickerDialog
+import android.provider.AlarmClock
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -221,7 +223,10 @@ class MainActivity : Activity() {
         val ben = dugme("👤  Ben ve ailem") { profilAc() }
         val rotaYaz = dugme("🚛  Adres yaz, rota aç") { adresSor() }
         val almanca = dugme("🇩🇪  Almanca cümleler") { almancaAc() }
-        listOf(sohbet, rotaYaz, almanca, ben, durdur, ayarDugmesi, ayarlar).forEach {
+        val ders = dugme("📚  Günün Almanca dersi") { dersAc() }
+        val igne = dugme("💉  İğne hatırlatıcı") { igneAc() }
+        val molaDugmesi = dugme("⏱  Sürüş ve mola sayacı") { molaAc() }
+        listOf(sohbet, rotaYaz, molaDugmesi, igne, ders, almanca, ben, durdur, ayarDugmesi, ayarlar).forEach {
             icerik.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
         menu = FrameLayout(this).apply {
@@ -250,18 +255,74 @@ class MainActivity : Activity() {
         })
 
         tts = TextToSpeech(this) { }
-        if (intent?.getBooleanExtra("almanca", false) == true) almancaAc()
+        intent?.let { ekstraAc(it) }
     }
 
     override fun onNewIntent(niyet: Intent) {
         super.onNewIntent(niyet)
-        if (niyet.getBooleanExtra("almanca", false)) almancaAc()
+        ekstraAc(niyet)
+    }
+
+    private fun ekstraAc(n: Intent) {
+        if (n.getBooleanExtra("almanca", false)) almancaAc()
+        if (n.getBooleanExtra("ders", false)) dersAc()
+        if (n.getBooleanExtra("igne", false)) igneAc()
+    }
+
+    private fun dersAc() {
+        val ayar = getSharedPreferences("tulpar", MODE_PRIVATE)
+        val bugun = java.text.SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(java.util.Date())
+        var sira = ayar.getInt("dersSira", 0)
+        if (ayar.getString("dersGun", "") != bugun) {
+            if (ayar.contains("dersGun")) sira = (sira + 5) % Almanya.DERSLER.size
+            ayar.edit().putInt("dersSira", sira).putString("dersGun", bugun).apply()
+        }
+        cumleler("Bugünün 5 cümlesi: dokun, tekrar et", Almanya.DERSLER.drop(sira).take(5))
+    }
+
+    private fun igneAc() {
+        val adlar = arrayOf("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
+        val gunler = intArrayOf(2, 3, 4, 5, 6, 7, 1) // java.util.Calendar gün numaraları
+        val secili = BooleanArray(7)
+        AlertDialog.Builder(this)
+            .setTitle("İğne günün hangisi?")
+            .setMultiChoiceItems(adlar, secili) { _, i, v -> secili[i] = v }
+            .setPositiveButton("Saati seç") { _, _ ->
+                val liste = ArrayList(gunler.indices.filter { secili[it] }.map { gunler[it] })
+                if (liste.isEmpty()) {
+                    Toast.makeText(this, "En az bir gün seç.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                TimePickerDialog(this, { _, saat, dakika ->
+                    // Telefonun saat uygulamasına haftalık alarm: Yaver kapalıyken de çalar.
+                    val alarm = Intent(AlarmClock.ACTION_SET_ALARM)
+                        .putExtra(AlarmClock.EXTRA_HOUR, saat)
+                        .putExtra(AlarmClock.EXTRA_MINUTES, dakika)
+                        .putExtra(AlarmClock.EXTRA_DAYS, liste)
+                        .putExtra(AlarmClock.EXTRA_MESSAGE, "Enbrel iğnesi")
+                        .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                    val oldu = try {
+                        startActivity(alarm)
+                        true
+                    } catch (e: Exception) {
+                        false
+                    }
+                    Toast.makeText(this, if (oldu) "Alarmı gönderdim. Saat uygulamasından kontrol et."
+                        else "Alarm kuramadım.", Toast.LENGTH_LONG).show()
+                }, 20, 0, true).show()
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
     }
 
     private fun almancaAc() {
-        val adlar = Almanya.KALIPLAR.map { "${it.first}\n${it.second}" }.toTypedArray()
+        cumleler("Dokun, Almanca okusun", Almanya.KALIPLAR)
+    }
+
+    private fun cumleler(baslik: String, liste: List<Pair<String, String>>) {
+        val adlar = liste.map { "${it.first}\n${it.second}" }.toTypedArray()
         val pencere = AlertDialog.Builder(this)
-            .setTitle("Dokun, Almanca okusun")
+            .setTitle(baslik)
             .setItems(adlar, null)
             .setNegativeButton("Kapat", null)
             .create()
@@ -269,8 +330,26 @@ class MainActivity : Activity() {
         // Pencere açık kalsın; art arda birkaç cümle okutulabilsin.
         pencere.listView.setOnItemClickListener { _, _, sira, _ ->
             tts?.language = Locale.GERMANY
-            tts?.speak(Almanya.KALIPLAR[sira].second, TextToSpeech.QUEUE_FLUSH, null, "almanca")
+            tts?.speak(liste[sira].second, TextToSpeech.QUEUE_FLUSH, null, "almanca")
         }
+    }
+
+    private fun molaAc() {
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4)
+        val isler = arrayOf("Sürüşe başladım", "Mola veriyorum", "Durum ne?", "Günü bitirdim")
+        AlertDialog.Builder(this)
+            .setTitle("Mola sayacı")
+            .setItems(isler) { _, i ->
+                val cevap = when (i) {
+                    0 -> Mola.basla(this)
+                    1 -> Mola.mola(this)
+                    2 -> Mola.durum(this)
+                    else -> Mola.bitir(this)
+                }
+                AlertDialog.Builder(this).setMessage(cevap).setPositiveButton("Tamam", null).show()
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
     }
 
     private fun adresSor() {
